@@ -97,13 +97,14 @@ class PortableRuntime(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.shutdown)
+        cookie = f"{server.cookie_name}={server.redeem(server.launch_token)}"
 
         def request(path, body=None):
             conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
             try:
                 conn.request("GET" if body is None else "POST", path,
                              body=None if body is None else json.dumps(body),
-                             headers={"X-Agentctl-Token": server.token})
+                             headers={"X-Agentctl-Token": server.token, "Cookie": cookie})
                 result = conn.getresponse()
                 payload = json.loads(result.read())
                 self.assertEqual(result.status, 200, payload)

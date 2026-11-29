@@ -1,6 +1,6 @@
 # Reusable workflow agents (0.2.0)
 
-These workflows are role prompts plus validated dependency graphs, executed by the existing Codex/Ollama runner. They are bundled inside the executable, so they work after installation without external template files. They use the existing timeout, context, sandbox, evidence and concurrency settings.
+These built-in workflows use the managed agent controller. The controller runs the read-only prerequisites in order, then passes their findings to the lead. A failed prerequisite stops the workflow. Writing workflows also run a separate reviewer after the lead.
 
 ```bash
 agentctl workflow list
@@ -8,7 +8,7 @@ agentctl workflow run bugfix --goal "Fix CSV quoting; preserve existing output c
 agentctl workflow run bugfix --goal "Fix CSV quoting; preserve existing output columns"
 ```
 
-The first command lists the catalog. `--dry-run` saves and prints a graph without launching models. Omitting it executes the workflow. Every stage is a model run and consumes its own context; use a single `start` task for tiny edits.
+The first command lists the catalog. `--dry-run` prints the agent configuration as JSON and skips model execution. Omitting it executes the workflow. Each stage consumes its own model context.
 
 | Workflow | Sequence | Output |
 |---|---|---|
@@ -16,12 +16,12 @@ The first command lists the catalog. `--dry-run` saves and prints a graph withou
 | `code-review` | Review | Read-only actionable findings. |
 | `tests` | Test plan → build tests → review | Regression/edge-case tests and their observed results. |
 | `docs` | Audit docs → write docs → review | Documentation grounded in source. |
-| `release-check` | Parallel test-plan + doc-audit → review | Readiness assessment; no deployment. |
+| `release-check` | Test-plan → doc-audit → review | Readiness assessment. |
 | `client-report` | Audit data → write report → review | A local draft report with source and calculation references. |
 | `bom-audit` | Audit BOM → write report → review | Part-table inconsistencies, units and revision exceptions. |
 | `quote-draft` | Scope brief → draft estimate → review | Scope, exclusions, assumptions, and estimate arithmetic. |
 
-The detailed role definitions live in `agentctl/workflows.py`. Add a role contract there, then assemble its dependencies in `WORKFLOWS`. Writers remain exclusive; independent readers can overlap within `max_workers`.
+Role contracts and their execution order live in `agentctl/workflows.py`. Writers on the same checkout run exclusively.
 
 ## Common commands
 
@@ -62,19 +62,20 @@ Keep input and delivery schemas stable. After building a recurring service, put 
 ## Export and customize
 
 ```bash
-agentctl workflow export client-report --goal "Prepare the agreed weekly exception report"
-# Edit the printed JSON path if needed, then:
-agentctl team .agentctl/plans/PRINTED_PLAN_FILENAME.json --dry-run
-agentctl team .agentctl/plans/PRINTED_PLAN_FILENAME.json
+agentctl workflow export client-report > client-report-agents.json
+# Edit the exported roles and workflow, then validate and run:
+agentctl agents validate --config client-report-agents.json
+agentctl agents run "Prepare the agreed weekly exception report" \
+  --config client-report-agents.json --workflow client-report
 ```
 
 `--include` and `--write-scope` are repeatable. Scopes are post-run audits of scanned files, not independent filesystem sandboxes. A file created above the scan size limit or in an excluded directory is outside this audit's coverage. The Codex sandbox is still the execution boundary.
 
-`--local-readers` routes only `doc-audit` to the local helper. That stage can comment on supplied excerpts but cannot inspect unavailable files. Numerical validation, diagnosis, and final review remain on Codex.
+Use `--backend` to select the template runtime and `--model` to override models within that runtime. With OpenCode, writing roles use OpenCode and read-only roles use Codex's configured model. Export and edit the configuration to assign different backends or models to individual roles.
 
 ## Execution versus acceptance
 
-All workflows require human review. The final reviewer returns `READY_FOR_HUMAN_REVIEW` or `NEEDS_WORK` as an advisory assessment. The scheduler's `successful` field reports successful process/turn completion, not a parsed approval verdict. A reviewer finding a serious bug can still be a successful execution. Read its answer and check the evidence before delivering anything.
+All workflows require human review. Feedback workflows record a structured reviewer decision of accept, revise, or reject. Acceptance is advisory. Read the reviewer findings and check the recorded evidence before delivering anything.
 
 Role prompts prohibit customer contact, publishing, deployment, purchases, charging and remote account changes. These are behavioral instructions, not a technical guarantee about every connected tool. The package has no automated customer-delivery or payment step. Keep external credentials/tools limited to the permissions the job actually needs.
 

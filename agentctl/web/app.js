@@ -422,7 +422,7 @@ function renderFlow(job) {
     const selectable = isAgent(n);
     const group = svg('g', {class: `flow-node ${n.kind} ${n.status}${n.leader ? ' leader' : ''}${focus && focus.id === n.id ? ' focused' : ''}${dim ? ' dim' : ''}`, transform: `translate(${n.x},${n.y})`});
     group.append(svg('title', {}, `${n.label}${n.sub ? '\n' + n.sub : ''}\n${n.status}`));
-    group.append(svg('rect', {class: 'node-box', width: n.w, height: n.h, rx: selectable ? 26 : 18}));
+    group.append(svg('rect', {class: 'node-box', width: n.w, height: n.h, rx: selectable ? 10 : 6}));
     if (selectable) {
       const portrait = agentPortrait(n.portrait || n.id, n.status);
       for (const [attr, value] of Object.entries({x: (n.w - 100) / 2, y: -7, width: 100, height: 100})) portrait.setAttribute(attr, value);
@@ -679,6 +679,7 @@ function renderConnections(force = false) {
     actions.append(save, probe); card.append(actions, output);
     card.addEventListener('submit', async e => {
       e.preventDefault();
+      if (!window.confirm('Glass will run this program for every ' + (backend.id === 'codex' ? 'Codex' : 'OpenCode') + ' task:\n\n' + input.value + '\n\nOnly continue if you set this path yourself.')) return;
       try { await api('/api/settings', {[backend.id + '_bin']: input.value}); modelCatalogs.clear(); connectionsKey = ''; await refresh(); toast('Saved.'); }
       catch (error) { toast(error.message); }
     });
@@ -979,12 +980,20 @@ document.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && !document.querySelector('dialog[open]')) openLaunch();
 });
 $('glass-mascot').append(brandPortrait());
+{
+  // A welcome droplet to look through, and a calm one beside first-run setup.
+  const welcome = agentPortrait('glass-welcome', 'running');
+  $('empty-portrait').append(welcome);
+  attachDropletPull($('selection-empty'), welcome);
+  $('setup-portrait').append(agentPortrait('glass-setup', 'idle'));
+}
 refresh(); setInterval(refresh, 1000);
 
 const fluidPointer = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
 document.addEventListener('pointermove', event => {
   if (!fluidPointer.matches) return;
-  const target = event.target.closest('.team-agent, .button.secondary');
+  // Glass surfaces catch a specular highlight where the pointer is.
+  const target = event.target.closest('.team-agent, .button, .agent-card, .panel, .event, .connection-card');
   if (!target) return;
   const box = target.getBoundingClientRect();
   target.style.setProperty('--reveal-x', (event.clientX - box.left) + 'px');
@@ -996,3 +1005,22 @@ document.addEventListener('pointerdown', event => {
   if (target) target.animate([{scale: '1'}, {scale: '.97', offset: .25}, {scale: '1.012', offset: .7}, {scale: '1'}],
     {duration: 230, easing: 'ease-out'});
 });
+
+/* Gliding light indicator under the active nav item, run filter and tab. */
+let indicatorFrame = 0;
+function placeIndicators() {
+  indicatorFrame = 0;
+  for (const bar of document.querySelectorAll('.nav, .filter-row, .tabs')) {
+    const active = bar.querySelector('.active');
+    if (!active || !active.offsetWidth) { bar.style.setProperty('--ind-o', '0'); continue; }
+    bar.style.setProperty('--ind-x', active.offsetLeft + 'px');
+    bar.style.setProperty('--ind-w', active.offsetWidth + 'px');
+    bar.style.setProperty('--ind-o', '1');
+  }
+}
+function queueIndicators() { if (!indicatorFrame) indicatorFrame = requestAnimationFrame(placeIndicators); }
+// Active classes and view visibility change in many places; follow them rather than hooking each one.
+new MutationObserver(queueIndicators).observe(document.body, {subtree: true, attributes: true, attributeFilter: ['class', 'hidden']});
+addEventListener('resize', queueIndicators);
+document.fonts?.ready.then(queueIndicators);
+queueIndicators();

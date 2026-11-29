@@ -22,7 +22,7 @@ To use your actual project:
 agentctl -C /path/to/your/project dashboard
 ~~~
 
-The dashboard opens at **http://127.0.0.1:8765**. In **Connections**, set the path to your existing Codex or OpenCode executable, then use **New agent** to choose a CLI, model, access mode, task, and optional input files. CLI authentication is reused from your terminal environment. **Check CLI** tests executable discovery/version, not provider authentication.
+The dashboard runs at **http://127.0.0.1:8765**. Glass prints a **single-use link** (`http://127.0.0.1:8765/?token=…`) in the terminal and opens it in your browser. Opening the link signs that browser in with a session cookie; the plain address shows a sign-in notice instead, because any local user or program can reach a loopback port. For a second browser, use the fresh link Glass prints after each sign-in. In **Connections**, set the path to your existing Codex or OpenCode executable, then use **New agent** to choose a CLI, model, access mode, task, and optional input files. CLI authentication is reused from your terminal environment. **Check CLI** tests executable discovery/version, not provider authentication.
 
 In **Teams**, describe a project, choose **Draft with** (Codex, Claude Code, or Ollama), and click **Draft team**. Use **Load models** to choose a model by name. The planner uses bundled drafting guidance, matching skills and configured project tools to propose assignments for each delegate. Choose the runtimes the planner is allowed to put on the team separately. Glass shows the drafting stage, elapsed time, and the last provider activity. Choose **Start a new project** to include scaffolding in the approved run. Review the draft, save it, then click **Launch team**. Follow exchanges in the communication map and open **Results** for the output.
 
@@ -80,7 +80,7 @@ python3 -m agentctl agents run "Trace how Glass records a failed project check" 
   --config examples/agents-mixed.json --workflow codex-led
 ~~~
 
-Each agent's `backend`, optional `model`, and `peers` list determine who runs each role and who can contact whom. Codex, OpenCode, Ollama, and Claude SDK agents can initiate peer requests. A message waits in the recipient's mailbox. A delegated task starts the recipient and returns its answer to the caller. Follow the exchange in the dashboard or with `agentctl agents events RUN_ID --follow`.
+Each agent's `backend`, optional `model`, and `peers` list determine who runs each role and who can contact whom. Codex, OpenCode, Ollama, and Claude SDK agents can initiate peer requests. Claude, Codex and OpenCode agents do this through MCP tools within a single session; Ollama agents use one structured operation per turn. A message waits in the recipient's mailbox. A delegated task starts the recipient and returns its answer to the caller. Follow the exchange in the dashboard or with `agentctl agents events RUN_ID --follow`.
 
 To launch this team from the dashboard, add the example's agent, tool and workflow definitions to your project's `.agentctl/agents.json`, then select **Managed · codex-led** under Workflow.
 
@@ -198,7 +198,6 @@ Prepared runs are refused if the packet, scanned source, or observed instruction
 | `.agentctl/runs/<id>/events.jsonl` | Scripted provider events. |
 | `.agentctl/runs/<id>/answer.md` | Scripted agent's final answer. |
 | `.agentctl/runs/<id>/stderr.log` | Provider diagnostics. |
-| `.agentctl/plans/` and `.agentctl/teams/` | Generated job graphs and execution results. |
 | `.agentctl/worktrees/<id>/` | Temporary swarm candidate worktrees (removed after the run unless `keep_worktrees`). |
 | `.agentctl/runs/<id>/candidates/`, `winner.patch` | Swarm per-round patches and the winning or best candidate's patch. |
 
@@ -255,30 +254,19 @@ agentctl start "Explain the CSV export logic and likely edge cases" --backend lo
 
 An experimental `--backend codex-local --read-only` route launches Codex with a local provider. It checks whether the model advertises tool support, but that does not prove compatibility or reliability. It requires Ollama on its standard loopback port 11434. The small local context profile can be too restrictive for Codex's full tool harness; use direct local analysis as your initial workflow.
 
-## Delegation
-
-```bash
-agentctl plan "Refactor the import pipeline across parser and storage"
-# Review the printed JSON and its saved path, then:
-agentctl team .agentctl/plans/PLAN_ID.json --dry-run
-agentctl team .agentctl/plans/PLAN_ID.json
-```
-
-Planning is a transparent heuristic. A broad task with matches in multiple components gets up to two focused readers followed by one writer. Other tasks get one worker. You can edit the JSON to supply better task boundaries, dependencies, file includes, and write scopes. `--local-readers` on `plan` uses local analysis for the reader jobs; those requests are serialized.
-
-The scheduler validates the graph, allows up to two read-only hosted workers to overlap, and runs writing jobs exclusively. No readers overlap a writer. Failed dependencies block dependent jobs. Results passed to a later worker are concise excerpts with artifact paths rather than whole transcripts.
-
-In `team` graphs and the dashboard, writers share the project and are serialized. Only swarm workflows write concurrently, each candidate in a separate Git worktree; their results reach your checkout through an explicit integration step that refuses to run when the project changed. There is no automatic merging of several candidates together. `write_scope` is an instruction/audit boundary: changes outside it, to files of any type, are detected after the run and reported, not automatically rolled back. Changes to agent configuration, Git configuration or Git hooks are always reported as violations. Codex's sandbox is the execution boundary. Avoid editing the same source manually while a scripted team is running, since external changes can invalidate evidence.
-
 ## Reusable workflow agents
 
 ```bash
 agentctl workflow list
 agentctl workflow run bugfix --goal "Fix the CSV quoting bug" --dry-run
-# Inspect the plan, then repeat without --dry-run.
+# Inspect the configuration, then repeat without --dry-run.
 ```
 
-Nine built-in workflows cover backtesting research, bug fixes, code review, tests, documentation, release checks, client reports, BOM audits, and quote drafts. Each supplies explicit role contracts, dependencies, and review boundaries. Client deliverables get a unique output directory. `workflow export` saves an editable job graph without launching models.
+Nine built-in workflows cover backtesting research, bug fixes, code review, tests, documentation, release checks, client reports, BOM audits, and quote drafts. The controller runs the read-only prerequisites in order and passes their findings to the lead. Failed prerequisites stop the workflow. Client deliverables get a unique output directory.
+
+For scripts that previously used `plan` or `team`, use `workflow run` for a built-in workflow. To customize one, redirect `agentctl workflow export NAME` to a JSON file and pass that path to `agents run --config`. The dashboard's Teams view can also draft and save a project workflow.
+
+Writers on the same checkout run exclusively. Swarm candidates write in separate Git worktrees, with an explicit integration step for the selected result. Glass audits `write_scope` after execution and reports violations for the operator to resolve. Codex's sandbox enforces access during execution.
 
 See [Workflow agents](docs/WORKFLOW_AGENTS.md) for commands and [Automation and revenue](docs/AUTOMATION_AND_REVENUE.md) for paid-service ideas, pilot economics, and optional Linux scheduling. No schedules or client delivery integrations are enabled automatically.
 

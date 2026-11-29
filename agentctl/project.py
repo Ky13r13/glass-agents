@@ -9,6 +9,9 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import stat
+import threading
+import time
 import tomllib
 
 from .common import CONFIG_TEXT, UserError, digest, is_link, load_config, read_text, run_command, state_dir, tokens, write_json, write_text
@@ -21,23 +24,76 @@ LANGUAGES = {".py": "Python", ".cpp": "C++", ".hpp": "C++", ".cc": "C++", ".c": 
 STOPWORDS = {"the", "and", "for", "with", "this", "that", "from", "into", "add", "implement", "create", "fix", "please", "project", "code", "need", "using", "what", "how", "all"}
 
 
+SECRET_DIRS = {".ssh", ".aws", ".azure", ".gnupg", "secrets", "credentials", ".kube", ".docker", ".gcloud", ".terraform.d"}
+SECRET_NAMES = {"auth.json", "credentials.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf",
+                ".htpasswd", "kubeconfig", "secrets.yml", "secrets.yaml", "secrets.json", "terraform.tfstate",
+                "terraform.tfstate.backup", "client_secret.json", "application_default_credentials.json"}
+SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfvars", ".tfstate", ".ovpn", ".kdbx",
+                   ".gpg", ".age"}
+
+
 def secret_path(rel):
     p = Path(rel)
     parts = {x.lower() for x in p.parts}
     name = p.name.lower()
-    return (name.startswith(".env") or name.startswith("id_rsa") or name.startswith("id_ed25519")
-            or p.suffix.lower() in {".pem", ".key", ".p12", ".pfx", ".keystore"}
-            or bool(parts & {".ssh", ".aws", ".azure", ".gnupg", "secrets", "credentials"})
-            or name in {"auth.json", "credentials.json", ".netrc", ".npmrc", ".pypirc"})
+    return (name.startswith((".env", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "service-account", "service_account"))
+            or name.endswith((".tfvars.json", "-credentials.json", "_credentials.json"))
+            or p.suffix.lower() in SECRET_SUFFIXES
+            or bool(parts & SECRET_DIRS)
+            or name in SECRET_NAMES)
+
+
+TOKEN_PATTERN = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{22,}"
+    r"|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[A-Za-z0-9-]{10,}"
+    r"|(?:sk|rk)_live_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36}"
+    r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})")
 
 
 def redact(text):
+    """Best-effort removal of common credential shapes. Not a guarantee; secret_path excludes whole files."""
     text = re.sub(r"-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----", "[REDACTED PRIVATE KEY]", text)
-    text = re.sub(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b", "[REDACTED TOKEN]", text)
-    return re.sub(r'''(?im)((?:api[_-]?key|access[_-]?token|password|secret)\s*[=:]\s*)["']?[^\s"',;]+''', r"\1[REDACTED]", text)
+    text = TOKEN_PATTERN.sub("[REDACTED TOKEN]", text)
+    text = re.sub(r"(?i)\b(authorization\s*[:=]\s*[\"']?(?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{8,}", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s@/]+@", r"\1[REDACTED]@", text)
+    return re.sub(r'''(?im)((?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret)\s*[=:]\s*)["']?[^\s"',;]+''', r"\1[REDACTED]", text)
 
 
-def allowed(root, rel, patterns):
+def _allowed_scanned(root, rel, patterns, links):
+    """String-based equivalent of allowed() for scanner paths (POSIX, '/'-separated, from Git or os.walk).
+
+    pathlib object construction dominated snapshot time on large repositories. Agent-supplied
+    paths and Windows still use the general implementation below.
+    """
+    parts = rel.split("/")
+    if not rel or rel.startswith("/") or ".." in parts or "" in parts or "." in parts:
+        return False
+    if any(part in SKIP_DIRS for part in parts) or parts[-1] in SKIP_FILES or secret_path(rel):
+        return False
+    path = str(root)
+    last = len(parts) - 1
+    for index, part in enumerate(parts):
+        path = path + "/" + part
+        if index < last:
+            linked = links.get(path)
+            if linked is None:
+                linked = links[path] = os.path.islink(path)
+        else:
+            linked = os.path.islink(path)
+        if linked:
+            return False
+    return not any(fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(parts[-1], pat) for pat in patterns)
+
+
+def in_scope(path, scopes):
+    """The single write-scope rule: a glob match, or a path under a scope folder."""
+    return any(fnmatch.fnmatch(path, s) or path.startswith(s.rstrip("/") + "/") for s in scopes)
+
+
+def allowed(root, rel, patterns, links=None):
+    """links: optional dict reused across one scan to remember symlink checks for parent folders."""
+    if links is not None and os.name != "nt":
+        return _allowed_scanned(root, rel, patterns, links)
     p = Path(rel)
     if p.anchor or ".." in p.parts or not p.parts:
         return False
@@ -47,8 +103,16 @@ def allowed(root, rel, patterns):
         return False
     full = root / p
     # Reject symlinks at every level, including links whose target is inside the repo.
-    if any(is_link(root.joinpath(*p.parts[:i])) for i in range(1, len(p.parts) + 1)):
-        return False
+    for i in range(1, len(p.parts) + 1):
+        prefix = p.parts[:i]
+        if links is not None and i < len(p.parts):
+            if prefix not in links:
+                links[prefix] = is_link(root.joinpath(*prefix))
+            linked = links[prefix]
+        else:
+            linked = is_link(root.joinpath(*prefix))
+        if linked:
+            return False
     return not any(fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(p.name, pat) for pat in patterns)
 
 
@@ -85,42 +149,124 @@ def candidate_paths(root, cfg):
     return candidates, set()
 
 
-def inventory(root, cfg=None, candidates=None):
-    cfg = cfg or load_config(root)
+class ContentCache:
+    """Per-process cache of file classifications and hashes, keyed by stat identity.
+
+    Snapshots run several times per agent turn. Re-reading and hashing every file each
+    time dominated their cost, so a result is reused while size, mtime, ctime, inode and
+    device all match. Following Git's "racily clean" rule, a file modified within
+    RACY_NS of being examined is never cached: a second write in the same timestamp tick
+    with the same size could otherwise go unnoticed.
+    """
+    RACY_NS = 2_000_000_000
+    LIMIT = 200_000
+
+    def __init__(self):
+        self.entries = {}
+        self.guard = threading.Lock()
+        self.hits = self.misses = 0
+
+    @staticmethod
+    def identity(info):
+        return (info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino, info.st_dev)
+
+    def get(self, key, info):
+        with self.guard:
+            entry = self.entries.get(key)
+            if entry and entry[0] == self.identity(info):
+                self.hits += 1
+                return entry[1]
+            self.misses += 1
+            return None
+
+    def put(self, key, info, value):
+        if max(info.st_mtime_ns, info.st_ctime_ns) > time.time_ns() - self.RACY_NS:
+            return
+        with self.guard:
+            if len(self.entries) >= self.LIMIT:
+                self.entries.clear()
+            self.entries[key] = (self.identity(info), value)
+
+    def clear(self):
+        with self.guard:
+            self.entries.clear()
+            self.hits = self.misses = 0
+
+
+CACHE = ContentCache()
+TEXT_NAMES = {"Makefile", "Dockerfile", "justfile", ".gitignore"}
+
+
+def ignore_patterns(root):
     ignore = root / ".agentctlignore"
-    patterns = [x.strip() for x in read_text(ignore).splitlines() if x.strip() and not x.startswith("#")] if ignore.is_file() else []
-    if candidates is None:
-        candidates = candidate_paths(root, cfg)[0]
-    files, omitted, total = [], Counter(), 0
+    return [x.strip() for x in read_text(ignore).splitlines() if x.strip() and not x.startswith("#")] if ignore.is_file() else []
+
+
+def scan_files(root, cfg, candidates, keep_text=True):
+    """Select eligible text files under the configured limits. keep_text=False may reuse cached hashes."""
+    patterns = ignore_patterns(root)
+    files, omitted, total, links = [], Counter(), 0, {}
     for index, rel in enumerate(candidates):
         if len(files) >= cfg["max_files"]:
             omitted["file limit"] += len(candidates) - index
             break
-        if not allowed(root, rel, patterns):
+        if not allowed(root, rel, patterns, links):
             omitted["excluded"] += 1
             continue
         p = root / rel
         try:
-            if not p.is_file():
+            info = p.stat()
+            if not stat.S_ISREG(info.st_mode):
                 continue
-            size = p.stat().st_size
+            size = info.st_size
             if size > cfg["max_file_bytes"]:
                 omitted["oversize"] += 1
                 continue
             if total + size > cfg["max_scan_bytes"]:
                 omitted["scan byte limit"] += 1
                 continue
-            raw = p.read_bytes()
-            if b"\0" in raw or (p.suffix.lower() not in SOURCE_EXT and p.name not in {"Makefile", "Dockerfile", "justfile", ".gitignore"}):
+            if p.suffix.lower() not in SOURCE_EXT and p.name not in TEXT_NAMES:
                 omitted["binary or unsupported"] += 1
                 continue
-            content = raw.decode("utf-8")
-        except (OSError, UnicodeError):
+            key = ("text", str(p))
+            kind = None if keep_text else CACHE.get(key, info)
+            content = None
+            if kind is None:
+                raw = p.read_bytes()
+                if b"\0" in raw:
+                    kind = ("skip", "binary or unsupported")
+                else:
+                    try:
+                        content = raw.decode("utf-8")
+                        kind = ("text", digest(raw), len(raw))
+                    except UnicodeError:
+                        kind = ("skip", "unreadable")
+                CACHE.put(key, info, kind)
+        except OSError:
             omitted["unreadable"] += 1
             continue
-        total += len(raw)
-        files.append({"path": rel, "bytes": len(raw), "sha256": digest(raw), "text": content})
+        if kind[0] == "skip":
+            omitted[kind[1]] += 1
+            continue
+        total += kind[2]
+        entry = {"path": rel, "bytes": kind[2], "sha256": kind[1]}
+        if keep_text:
+            entry["text"] = content
+        files.append(entry)
+    return files, omitted, total
+
+
+def inventory(root, cfg=None, candidates=None):
+    cfg = cfg or load_config(root)
+    if candidates is None:
+        candidates = candidate_paths(root, cfg)[0]
+    files, omitted, total = scan_files(root, cfg, candidates, keep_text=True)
     return {"files": files, "omitted": dict(omitted), "scanned_bytes": total, "git": git_state(root)}
+
+
+def scanned_paths(root, cfg):
+    """Paths an agent may read: the same selection as inventory(), without loading text."""
+    return [f["path"] for f in scan_files(root, cfg, candidate_paths(root, cfg)[0], keep_text=False)[0]]
 
 
 def command_candidates(scan):
@@ -479,7 +625,12 @@ def file_signature(path, hash_content=True):
             return "link:?"
     info = path.stat()
     if hash_content and info.st_size <= OBSERVED_HASH_FILE:
-        return "sha256:" + digest(path.read_bytes())
+        key = ("sig", str(path))
+        cached = CACHE.get(key, info)
+        if cached is None:
+            cached = "sha256:" + digest(path.read_bytes())
+            CACHE.put(key, info, cached)
+        return cached
     return f"stat:{info.st_size}:{info.st_mtime_ns}"
 
 
@@ -557,11 +708,11 @@ def observed_files(root, candidates, tracked, text_hashes):
 
 def snapshot(root, cfg):
     candidates, tracked = candidate_paths(root, cfg)
-    scan = inventory(root, cfg, candidates)
-    hashes = {x["path"]: x["sha256"] for x in scan["files"]}
+    files, omitted, _ = scan_files(root, cfg, candidates, keep_text=False)
+    hashes = {x["path"]: x["sha256"] for x in files}
     observed, observed_omitted = observed_files(root, candidates, tracked, hashes)
-    result = {"git": scan["git"], "files": hashes, "fingerprint": digest(json.dumps(hashes, sort_keys=True)),
-              "omitted": scan["omitted"], "observed": observed, "protected": protected_files(root)}
+    result = {"git": git_state(root), "files": hashes, "fingerprint": digest(json.dumps(hashes, sort_keys=True)),
+              "omitted": dict(omitted), "observed": observed, "protected": protected_files(root)}
     if observed_omitted:
         result["observed_omitted"] = observed_omitted
     return result

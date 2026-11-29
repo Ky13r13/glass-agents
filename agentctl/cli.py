@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 
@@ -15,8 +14,7 @@ from .context import packet_summary
 from .local import Ollama, benchmark, doctor, serve, setup_model
 from .project import changed_since, initialize, inventory, report, snapshot
 from .runner import checkpoint, execute_run, prepare_run, print_run, verification_state, verify
-from .team import make_plan, run_team, validate_plan
-from .workflows import catalog, compile_workflow
+from .workflows import catalog, prepare_template, template_config
 
 
 def parser():
@@ -59,26 +57,21 @@ def parser():
     v = sub.add_parser("verify", help="Run an explicit verification command and record its exit status.")
     v.add_argument("id")
     v.add_argument("argv", nargs=argparse.REMAINDER)
-    pl = sub.add_parser("plan", help="Recommend a bounded task graph using transparent heuristics.")
-    pl.add_argument("goal")
-    pl.add_argument("--output")
-    pl.add_argument("--local-readers", action="store_true")
-    tm = sub.add_parser("team", help="Execute a task graph; readers may overlap, writes are serialized.")
-    tm.add_argument("plan")
-    tm.add_argument("--dry-run", action="store_true")
     wf = sub.add_parser("workflow", help="List, export or run a reusable workflow agent team.")
     ws = wf.add_subparsers(dest="workflow_command", required=True)
     ws.add_parser("list", help="Show built-in workflows without requiring a project.")
     for action in ("export", "run"):
         w = ws.add_parser(action)
         w.add_argument("name")
-        w.add_argument("--goal", required=True)
-        w.add_argument("--include", action="append", default=[])
         w.add_argument("--write-scope", action="append", default=[])
         w.add_argument("--output-dir", help="Draft output directory relative to the project.")
-        w.add_argument("--local-readers", action="store_true", help="Use the local model for documentation inspection only.")
+        w.add_argument("--backend", default="codex", choices=["codex", "opencode", "claude-sdk", "local", "codex-local"],
+                       help="Runtime for the template's agents; read-only roles use Codex when OpenCode is chosen.")
+        w.add_argument("--model")
         if action == "run":
-            w.add_argument("--dry-run", action="store_true")
+            w.add_argument("--goal", required=True)
+            w.add_argument("--include", action="append", default=[])
+            w.add_argument("--dry-run", action="store_true", help="Print the agent configuration without launching.")
     models = sub.add_parser("models", help="Manage and measure a local Ollama runtime.")
     ms = models.add_subparsers(dest="model_command", required=True)
     ms.add_parser("list")
@@ -232,18 +225,16 @@ def dispatch(args):
         return 0
     with lock(state_dir(root) / "operation.lock"):
         if cmd == "workflow":
-            plan = compile_workflow(args.name, args.goal, args.include, args.write_scope, args.output_dir, args.local_readers)
-            path = state_dir(root) / "plans" / (new_id() + "-" + args.name + ".json")
-            write_json(path, plan)
             if args.workflow_command == "export" or args.dry_run:
-                print_json(plan)
-                print(f"Saved: {path}\nNo models launched. Execute with: agentctl team {shlex.quote(str(path))}")
+                print_json(template_config(args.name, args.backend, args.output_dir, args.write_scope, args.model))
+                print("No models launched. Copy the agents and workflow into .agentctl/agents.json to customize them.", file=sys.stderr)
                 return 0
-            result = run_team(root, cfg, plan)
-            result["human_review_required"] = True
-            print_json(result)
-            print("Inspect the final reviewer findings and draft artifacts before accepting or delivering this work.")
-            return 0 if result["successful"] else 1
+            record = prepare_template(root, cfg, args.name, args.goal, args.backend, args.output_dir, args.write_scope,
+                                      args.model, includes=args.include)
+            record = execute_run(root, cfg, record)
+            print_run(record)
+            print("Inspect the reviewer findings and draft artifacts before accepting or delivering this work.")
+            return 0 if run_succeeded(record) else 1
         if cmd in {"start", "context", "resume"}:
             carry, extra, parent = "", "", None
             if cmd == "resume":
@@ -300,27 +291,6 @@ def dispatch(args):
             result = verify(root, cfg, args.id, argv)
             print_json(result)
             return result["exit_code"] if result["exit_code"] in range(1, 126) else 0 if result["exit_code"] == 0 else 1
-        if cmd == "plan":
-            plan = make_plan(root, cfg, args.goal, args.local_readers)
-            path = Path(args.output).expanduser().resolve() if args.output else state_dir(root) / "plans" / (new_id() + ".json")
-            if path.exists():
-                raise UserError("Plan output already exists; choose another --output path.")
-            write_json(path, plan)
-            print_json(plan)
-            print(f"Saved: {path}\nExecute with: agentctl team {shlex.quote(str(path))}")
-            return 0
-        if cmd == "team":
-            path = Path(args.plan).expanduser()
-            if not path.is_absolute():
-                path = root / path
-            plan = validate_plan(json.loads(read_text(path)))
-            if args.dry_run:
-                print_json(plan)
-                print(f"Valid graph. Up to {cfg['max_workers']} readers; one writer or local request at a time. No jobs launched.")
-                return 0
-            result = run_team(root, cfg, plan)
-            print_json(result)
-            return 0 if result["successful"] else 1
     return 0
 
 

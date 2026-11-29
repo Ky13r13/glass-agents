@@ -173,14 +173,15 @@ class DashboardWorkspace(BaseWorkspace):
 
     def test_workflow_reuses_catalog_and_dependencies(self):
         manager = self.manager()
-        jobs = manager.launch_workflow({"workflow":"bugfix","goal":"Inspect and repair the export"})
-        self.assertEqual(len(jobs),3)
-        for job in jobs:
-            self.assertEqual(self.wait_job(manager,job["id"])["status"],"completed")
-        self.assertEqual(len(manager.find(jobs[-1]["id"])["depends_on"]),1)
+        job = manager.launch_workflow({"workflow":"bugfix","goal":"Inspect and repair the export"})
+        finished = self.wait_job(manager, job["id"])
+        self.assertEqual(finished["status"], "completed", finished.get("error"))
+        record = Store(self.root).get(finished["run_id"])
+        state = json.loads((Path(record["folder"]) / "loop/state.json").read_text())
+        self.assertEqual([a["name"] for a in state["agent_activity"].values()], ["diagnose", "implement", "review"])
         with self.assertRaises(UserError):
             manager.launch_workflow({"workflow":"bugfix","goal":"Fix","backend":"local"})
-        self.assertEqual(len(manager.jobs),3)
+        self.assertEqual(len(manager.jobs), 1)
 
     def test_team_builder_saves_mixed_roster_and_queues_saved_workflow(self):
         manager = self.manager()
@@ -305,8 +306,17 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
             line=proc.stdout.readline().strip()
             self.assertIn("dashboard: http://127.0.0.1:",line)
             port=int(line.rsplit(":",1)[1])
+            link=proc.stdout.readline().strip()
+            self.assertIn("Open (single-use link): http://127.0.0.1:",link)
             conn=http.client.HTTPConnection("127.0.0.1",port,timeout=3)
-            for path,expected in [("/","/portraits.js"),("/app.js","loadEvents"),("/teams.js","/api/team/launch"),
+            conn.request("GET","/");response=conn.getresponse();response.read()
+            self.assertEqual(response.status,401)
+            conn.request("GET",link.split(str(port),1)[1]);response=conn.getresponse();response.read()
+            self.assertEqual(response.status,303)
+            cookie=response.getheader("Set-Cookie").split(";",1)[0]
+            conn.request("GET","/",headers={"Cookie":cookie});response=conn.getresponse()
+            self.assertEqual(response.status,200);self.assertIn("/portraits.js",response.read().decode())
+            for path,expected in [("/app.js","loadEvents"),("/teams.js","/api/team/launch"),
                                   ("/portraits.js","agentPortrait"),("/style.css",".workspace-grid")]:
                 conn.request("GET",path);response=conn.getresponse()
                 self.assertEqual(response.status,200)
@@ -378,14 +388,29 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
             response=conn.getresponse(); data=response.read();status=response.status;conn.close()
             return status,data
         self.assertEqual(request("/api/state")[0],403)
-        self.assertEqual(request("/api/state",{"X-Agentctl-Token":server.token})[0],200)
-        self.assertEqual(request("/api/state",{"X-Agentctl-Token":server.token,"Host":"evil.example"})[0],403)
-        self.assertEqual(request("/api/jobs",{"X-Agentctl-Token":server.token,"Origin":"https://evil.example"},{"goal":"Bad origin"})[0],403)
+        # Without a session the page must not reveal the API token, and the token alone is not enough.
         status,html=request("/")
+        self.assertEqual(status,401);self.assertNotIn(server.token.encode(),html)
+        self.assertEqual(request("/api/state",{"X-Agentctl-Token":server.token})[0],403)
+        self.assertEqual(request("/?token=wrong")[0],403)
+        link=server.launch_url().split(str(server.server_port),1)[1]
+        conn=http.client.HTTPConnection("127.0.0.1",server.server_port)
+        conn.request("GET",link);response=conn.getresponse();response.read();conn.close()
+        self.assertEqual(response.status,303)
+        set_cookie=response.getheader("Set-Cookie")
+        self.assertIn("HttpOnly",set_cookie);self.assertIn("SameSite=Strict",set_cookie)
+        cookie=set_cookie.split(";",1)[0]
+        self.assertEqual(request(link)[0],403,"launch links are single-use")
+        auth={"X-Agentctl-Token":server.token,"Cookie":cookie}
+        self.assertEqual(request("/api/state",{"Cookie":cookie})[0],403)
+        self.assertEqual(request("/api/state",auth)[0],200)
+        self.assertEqual(request("/api/state",{**auth,"Host":"evil.example"})[0],403)
+        self.assertEqual(request("/api/jobs",{**auth,"Origin":"https://evil.example"},{"goal":"Bad origin"})[0],403)
+        status,html=request("/",{"Cookie":cookie})
         self.assertEqual(status,200);self.assertIn(server.token.encode(),html)
         self.assertEqual(request("/app.js")[0],200)
         self.assertEqual(request("/style.css")[0],200)
-        status,data=request("/api/jobs",{"X-Agentctl-Token":server.token},{"goal":"HTTP task"})
+        status,data=request("/api/jobs",auth,{"goal":"HTTP task"})
         self.assertEqual(status,200)
         job=json.loads(data);self.assertEqual(self.wait_job(manager,job["id"])["status"],"completed")
 

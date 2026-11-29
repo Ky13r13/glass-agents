@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from unittest.mock import patch
 
 from agentctl.agent_config import prepare_feedback, starter_config, validate_config
@@ -228,3 +229,138 @@ class CommandApproval(BaseWorkspace):
             self.assertTrue(dashboard.trust_team({"sha256": shown["sha256"]})["trust"]["trusted"])
         finally:
             dashboard.close()
+
+
+# ---------- M2: model-chosen command arguments ----------
+
+ECHO_ARGV = [sys.executable, "-c", "import sys; print(sys.argv[1])", "{input.text}"]
+
+
+def echo_config(schema=None, backend="claude-sdk", **tool):
+    config = starter_config()
+    config["tools"]["echo"] = {"argv": ECHO_ARGV, "input_schema": schema or {
+        "type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}, **tool}
+    config["agents"]["advisor"].update(backend=backend, project_tools=["echo"])
+    return config
+
+
+class CommandArguments(RuntimeWorkspace):
+    def test_option_like_inputs_are_refused_unless_the_tool_opts_in(self):
+        runtime = self.make_runtime(config=echo_config())
+        with self.assertRaisesRegex(UserError, "cannot start with '-'"):
+            self.run_async(runtime.tool("advisor", "project_echo", {"text": "--upload-pack=touch PWNED"}))
+        self.assertEqual(self.run_async(runtime.tool("advisor", "project_echo", {"text": "plain"}))["status"], "passed")
+        opted = self.make_runtime(config=echo_config(allow_option_like_inputs=True))
+        self.assertEqual(self.run_async(opted.tool("advisor", "project_echo", {"text": "-v"}))["status"], "passed")
+
+    def test_negative_numbers_count_as_option_like(self):
+        schema = {"type": "object", "properties": {"text": {"type": "integer"}}, "required": ["text"], "additionalProperties": False}
+        runtime = self.make_runtime(config=echo_config(schema))
+        with self.assertRaisesRegex(UserError, "cannot start with '-'"):
+            self.run_async(runtime.tool("advisor", "project_echo", {"text": -5}))
+
+    def test_local_agents_need_fully_constrained_tool_inputs(self):
+        with self.assertRaisesRegex(UserError, r"free text at input\.text"):
+            validate_config(echo_config(backend="local"))
+        unanchored = {"type": "object", "properties": {"text": {"type": "string", "pattern": "[a-z]+"}},
+                      "additionalProperties": False}
+        with self.assertRaisesRegex(UserError, "free text"):
+            validate_config(echo_config(unanchored, backend="local"))
+        open_object = {"type": "object", "properties": {"text": {"type": "string", "enum": ["a"]}}}
+        with self.assertRaisesRegex(UserError, "free text at input"):
+            validate_config(echo_config(open_object, backend="local"))
+        for schema in ({"type": "object", "properties": {"text": {"type": "string", "enum": ["unit", "lint"]}},
+                        "additionalProperties": False},
+                       {"type": "object", "properties": {"text": {"type": "string", "pattern": "^[a-z_]{1,40}$"}},
+                        "additionalProperties": False},
+                       {"type": "object", "properties": {"n": {"type": "integer"},
+                                                         "files": {"type": "array", "items": {"type": "string", "pattern": "^src/[a-z_/]+\\.py$"}}},
+                        "additionalProperties": False}):
+            validate_config(echo_config(schema, backend="local"))
+        # Hosted agents keep the previous, permissive behaviour.
+        validate_config(echo_config())
+
+
+# ---------- M3: repository Git configuration ----------
+
+class GitConfiguration(BaseWorkspace):
+    def test_repository_git_config_cannot_run_programs_during_scans(self):
+        marker = self.base / "PWNED"
+        payload = self.base / "fsmonitor.sh"
+        payload.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+        payload.chmod(0o755)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "core.fsmonitor", str(payload)], cwd=self.root, check=True)
+        subprocess.run(["git", "status", "--short"], cwd=self.root, capture_output=True)
+        self.assertTrue(marker.exists(), "fixture check: plain git runs the fsmonitor payload")
+        marker.unlink()
+        snapshot(self.root, self.cfg)
+        from agentctl import worktree
+        worktree.git(self.root, "status", "--short")
+        worktree.baseline(self.root)
+        self.assertFalse(marker.exists())
+
+
+# ---------- M4: secret files and text ----------
+
+class SecretFiltering(BaseWorkspace):
+    def test_common_credential_files_are_excluded_from_scans(self):
+        from agentctl.project import secret_path
+        for path in ("prod.tfvars", "infra/terraform.tfstate", ".kube/config", ".docker/config.json", ".git-credentials",
+                     "deploy/service-account-prod.json", "config/secrets.yml", ".pgpass", "keys/release.jks", "id_ecdsa"):
+            self.assertTrue(secret_path(path), path)
+        for path in ("src/main.py", "docs/keys.md", "src/secret_sauce.py", "config/settings.yml"):
+            self.assertFalse(secret_path(path), path)
+
+    def test_common_token_shapes_are_redacted(self):
+        from agentctl.project import redact
+        samples = {"github_pat_" + "a" * 30: "github_pat_", "AIza" + "B" * 35: "AIza", "xoxb-1234567890-abcdef": "xoxb-",
+                   "sk_live_" + "c" * 24: "sk_live_", "glpat-" + "d" * 20: "glpat-", "hf_" + "e" * 34: "hf_",
+                   "Authorization: Bearer abcdefghijklmnop": "abcdefghijklmnop",
+                   "postgres://admin:hunter2@db.internal/app": "hunter2", "client_secret = s3cr3tvalue": "s3cr3tvalue"}
+        for text, leaked in samples.items():
+            self.assertNotIn(leaked, redact(text), text)
+        self.assertEqual(redact("see https://example.com/a and 12:30@noon"), "see https://example.com/a and 12:30@noon")
+
+
+# ---------- #3: snapshot cache ----------
+
+class SnapshotCache(BaseWorkspace):
+    def setUp(self):
+        super().setUp()
+        from agentctl.project import CACHE
+        self.cache = CACHE
+        self.cache.clear()
+
+    def test_unchanged_files_are_not_rehashed(self):
+        with patch.object(type(self.cache), "RACY_NS", 0):
+            snapshot(self.root, self.cfg)
+            misses = self.cache.misses
+            snapshot(self.root, self.cfg)
+        self.assertEqual(self.cache.misses, misses)
+        self.assertGreater(self.cache.hits, 0)
+
+    def test_same_size_edits_with_restored_mtime_are_still_detected(self):
+        target = self.root / "src/export.py"
+        with patch.object(type(self.cache), "RACY_NS", 0):
+            before = snapshot(self.root, self.cfg)
+            info = target.stat()
+            original = target.read_text()
+            target.write_text(original.replace("join", "JOIN"))
+            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))  # ctime still changes
+            self.assertEqual(target.stat().st_size, info.st_size)
+            after = snapshot(self.root, self.cfg)
+        self.assertEqual(changed_since(before, after)["changed"], ["src/export.py"])
+
+    def test_recently_modified_files_are_never_cached(self):
+        snapshot(self.root, self.cfg)  # files were just created: inside the racy window
+        self.assertEqual(self.cache.entries, {})
+
+    def test_dashboard_listing_omits_snapshot_maps(self):
+        from agentctl.common import Store
+        rec = prepare_run(self.root, self.cfg, "Explain CSV")
+        listed = Store(self.root).list(5, summary=True)[0]
+        self.assertEqual(listed["id"], rec["id"])
+        self.assertNotIn("before", listed)
+        self.assertIn("before", Store(self.root).list(5)[0])

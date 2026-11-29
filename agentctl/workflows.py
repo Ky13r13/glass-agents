@@ -1,11 +1,14 @@
-"""Reusable role contracts compiled into the existing bounded team scheduler."""
+"""Built-in workflow templates, expressed as managed-agent (agents.json) workflows.
+
+A writing template runs its prerequisites, then the worker and reviewer. A read-only
+template runs its prerequisites and then its lead. Both use the managed controller.
+"""
 from __future__ import annotations
 
 from pathlib import Path
 import re
 
-from .common import UserError, new_id, now
-from .team import validate_plan
+from .common import UserError, new_id
 
 
 ROLES = {
@@ -27,15 +30,15 @@ ROLES = {
 }
 
 WORKFLOWS = {
-    "backtest-research": {"description": "Design a bounded experiment, use the existing backtester, review the evidence.", "steps": [("experiment-design", []), ("experiment-run", ["experiment-design"]), ("experiment-review", ["experiment-run"])], "writes": True, "deliverable": "research-summary.md"},
-    "bugfix": {"description": "Diagnose a bug, implement a focused fix, independently review it.", "steps": [("diagnose", []), ("implement", ["diagnose"]), ("review", ["implement"])], "writes": True},
-    "code-review": {"description": "Inspect code and test risks; return a consolidated review without edits.", "steps": [("review", [])], "writes": False},
-    "tests": {"description": "Identify important test gaps, add tests, review their usefulness.", "steps": [("test-plan", []), ("test-build", ["test-plan"]), ("review", ["test-build"])], "writes": True},
-    "docs": {"description": "Audit documentation against the code, update it, check the result.", "steps": [("doc-audit", []), ("doc-write", ["doc-audit"]), ("review", ["doc-write"])], "writes": True},
-    "release-check": {"description": "Parallel code and documentation review followed by a readiness assessment; no deployment.", "steps": [("test-plan", []), ("doc-audit", []), ("review", ["test-plan", "doc-audit"])], "writes": False},
-    "client-report": {"description": "Profile client-provided data, draft a reproducible report, review numerical claims.", "steps": [("data-audit", []), ("report-write", ["data-audit"]), ("review", ["report-write"])], "writes": True, "deliverable": "report.md"},
-    "bom-audit": {"description": "Check a BOM for data-quality issues and produce an engineer-reviewed exception report.", "steps": [("bom-audit", []), ("report-write", ["bom-audit"]), ("review", ["report-write"])], "writes": True, "deliverable": "bom-exceptions.md"},
-    "quote-draft": {"description": "Scope a client request and draft a transparent estimate for your approval.", "steps": [("scope", []), ("quote-write", ["scope"]), ("review", ["quote-write"])], "writes": True, "deliverable": "scope-and-estimate.md"},
+    "backtest-research": {"description": "Design a bounded experiment, use the existing backtester, review the evidence.", "roles": ["experiment-design", "experiment-run", "experiment-review"], "writes": True, "deliverable": "research-summary.md"},
+    "bugfix": {"description": "Diagnose a bug, implement a focused fix, independently review it.", "roles": ["diagnose", "implement", "review"], "writes": True},
+    "code-review": {"description": "Inspect code and test risks; return a consolidated review without edits.", "roles": ["review"], "writes": False},
+    "tests": {"description": "Identify important test gaps, add tests, review their usefulness.", "roles": ["test-plan", "test-build", "review"], "writes": True},
+    "docs": {"description": "Audit documentation against the code, update it, check the result.", "roles": ["doc-audit", "doc-write", "review"], "writes": True},
+    "release-check": {"description": "Check tests and documentation before assessing release readiness.", "roles": ["test-plan", "doc-audit", "review"], "writes": False},
+    "client-report": {"description": "Profile client-provided data, draft a reproducible report, review numerical claims.", "roles": ["data-audit", "report-write", "review"], "writes": True, "deliverable": "report.md"},
+    "bom-audit": {"description": "Check a BOM for data-quality issues and produce an engineer-reviewed exception report.", "roles": ["bom-audit", "report-write", "review"], "writes": True, "deliverable": "bom-exceptions.md"},
+    "quote-draft": {"description": "Scope a client request and draft a transparent estimate for your approval.", "roles": ["scope", "quote-write", "review"], "writes": True, "deliverable": "scope-and-estimate.md"},
 }
 
 BOUNDARIES = (
@@ -47,18 +50,18 @@ BOUNDARIES = (
 
 
 def catalog():
-    return [{"name": name, "description": spec["description"], "agents": len(spec["steps"]), "writes": spec["writes"]}
+    return [{"name": name, "description": spec["description"], "agents": len(spec["roles"]), "writes": spec["writes"]}
             for name, spec in WORKFLOWS.items()]
 
 
-def compile_workflow(name, goal, includes=(), write_scope=(), output_dir=None, local_readers=False):
+def template_config(name, backend="codex", output_dir=None, write_scope=(), model=None):
+    """Return a validated agents.json configuration for one built-in template."""
+    from .agent_config import validate_config
     if name not in WORKFLOWS:
         raise UserError(f"Unknown workflow {name!r}. Run `agentctl workflow list`.")
-    if not isinstance(goal, str) or not goal.strip():
-        raise UserError("Supply a specific --goal with the desired outcome and acceptance criteria.")
-    if len(goal) > 6000:
-        raise UserError("Keep --goal under 6000 characters and place longer requirements in an included brief.")
     spec = WORKFLOWS[name]
+    if spec["writes"] and backend in {"local", "codex-local"}:
+        raise UserError("This workflow needs a writing backend. Choose Codex, OpenCode or Claude.")
     output_dir = output_dir or f"deliverables/{name}/{new_id()}"
     out = Path(output_dir)
     if out.is_absolute() or ".." in out.parts or not out.parts or not re.fullmatch(r"[A-Za-z0-9_./-]+", output_dir):
@@ -66,26 +69,38 @@ def compile_workflow(name, goal, includes=(), write_scope=(), output_dir=None, l
     if out.parts[0].startswith("."):
         raise UserError("Choose a visible deliverables directory, outside internal state/configuration folders.")
     scopes = list(write_scope) or ([output_dir.rstrip("/") + "/**"] if spec.get("deliverable") else ["**"])
-    jobs = []
-    for role, dependencies in spec["steps"]:
+    roles = spec["roles"]
+    agents = {}
+    for role in roles:
         permission, contract = ROLES[role]
-        # Only documentation inspection is routed locally: numerical validation,
-        # repository-wide diagnosis and independent final review need actual tools.
-        backend = "local" if local_readers and role == "doc-audit" else "codex"
-        task = f"Workflow: {name}\nRole: {role}\nOperator objective: {goal}\n\n{contract}\n\n{BOUNDARIES}"
+        writes = permission == "workspace-write"
+        text = f"Workflow: {name}\nRole: {role}\n\n{contract}\n\n{BOUNDARIES}"
         if spec.get("deliverable"):
-            task += f"\nRequested final draft path: {output_dir.rstrip('/')}/{spec['deliverable']}."
-            if permission == "workspace-write":
-                task += f" Write supporting artifacts only beneath {output_dir}. Preserve input files."
-        if permission == "workspace-write":
-            task += "\nAllowed write scope (post-run audited): " + ", ".join(scopes)
-        else:
-            task += "\nReturn findings in your final answer; the runner saves it. Do not write a report file."
-        if backend == "local":
-            task += "\nYou only have packet excerpts. Mark claims requiring unavailable files as unverified."
-        jobs.append({"id": role, "role": role, "goal": task, "backend": backend, "permission": permission,
-                     "includes": list(includes), "depends_on": dependencies, "write_scope": scopes if permission == "workspace-write" else []})
-    plan = {"version": 1, "workflow": name, "goal": goal, "created": now(), "human_review_required": True,
-            "output_dir": output_dir if spec.get("deliverable") else None,
-            "method": "Built-in role contracts; execution status is separate from reviewer findings and human approval.", "jobs": jobs}
-    return validate_plan(plan)
+            text += f"\nRequested final draft path: {output_dir.rstrip('/')}/{spec['deliverable']}."
+            if writes:
+                text += f" Write supporting artifacts only beneath {output_dir}. Preserve input files."
+        if not writes:
+            text += "\nReturn findings in your final answer; the runner saves it. Do not write a report file."
+        # OpenCode's CLI-managed access is for writers. Use Codex for read-only roles.
+        role_backend = "codex" if backend == "opencode" and not writes else backend
+        agents[role] = {"backend": role_backend, "instructions": text, "write_scope": scopes if writes else []}
+        if model and role_backend == backend:
+            agents[role]["model"] = model
+    writer = next((role for role in roles if ROLES[role][0] == "workspace-write"), None)
+    lead = writer or roles[-1]
+    workflow = ({"type": "feedback", "worker": writer, "reviewer": roles[roles.index(writer) + 1]} if writer
+                else {"type": "single", "agent": lead})
+    if prerequisites := roles[:roles.index(lead)]:
+        workflow["prerequisites"] = prerequisites
+    return validate_config({"version": 1, "agents": agents, "tools": {}, "workflows": {name: workflow}})
+
+
+def prepare_template(root, cfg, name, goal, backend="codex", output_dir=None, write_scope=(), model=None, **options):
+    """Prepare a managed run of a built-in template; options pass through to prepare_feedback."""
+    from .agent_config import prepare_feedback
+    if not isinstance(goal, str) or not goal.strip():
+        raise UserError("Supply a specific --goal with the desired outcome and acceptance criteria.")
+    if len(goal) > 6000:
+        raise UserError("Keep --goal under 6000 characters and place longer requirements in an included brief.")
+    config = template_config(name, backend, output_dir, write_scope, model)
+    return prepare_feedback(root, cfg, goal, name, template=config, **options)

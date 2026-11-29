@@ -16,7 +16,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `agents message ID --to NAME --text TEXT` | Queue operator feedback for a managed agent. |
 | `agents messages ID [--to NAME]` | Read addressed operator and peer messages in a managed run. |
 | `agents events ID [--follow]` | Inspect the actual event stream. |
-| `dashboard [--port 8765] [--no-browser]` | Open the local browser dashboard. Use Teams to draft agents from a prompt, save project-local definitions, and launch a workflow. |
+| `dashboard [--port 8765] [--no-browser]` | Open the local browser dashboard through the single-use link it prints. Use Teams to draft agents from a prompt, save project-local definitions, and launch a workflow. |
 | `dashboard --demo` | Preview isolated synthetic CLI activity without connecting a model. |
 | `init [path]` | Create minimal helpers and a fresh repository map; preserve existing guidance/config. |
 | `inspect [--json]` | Read-only inventory, helper recommendations and inferred commands. |
@@ -29,8 +29,9 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `checkpoint --note TEXT --next TEXT` | Save current source state and next action. |
 | `resume [FOLLOWUP]` | Build a fresh continuation from the saved handoff. |
 | `verify ID -- COMMAND ARG...` | Run a check directly, without a shell; persist evidence. |
-| `plan GOAL [--local-readers] [--output PATH]` | Save a proposed graph without model calls. |
-| `team PLAN.json [--dry-run]` | Validate or execute the graph. |
+| `workflow list` | List built-in workflows. |
+| `workflow export NAME [--backend BACKEND] [--model NAME]` | Print editable agent configuration as JSON. |
+| `workflow run NAME --goal GOAL [--include PATH] [--write-scope PATH] [--dry-run]` | Run the template or preview its configuration as JSON. |
 | `models list` | List installed models on the configured server. |
 | `models status` | Show loaded models and placement metadata. |
 | `models serve` | Start an Ollama foreground server with conservative defaults. |
@@ -48,6 +49,10 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 **dashboard** supports --port, --no-browser and --demo on Linux, WSL, and native Windows. Put the global -C project option before the command. The dashboard initializes the selected project when needed. The synthetic demo creates its own temporary workspace. **Teams** can draft with Codex, Claude Code, or Ollama, accepts a planner model override, and allows cancelling an in-progress draft. The run panel offers **Write access** for eligible queued and active runs.
 
 The scripted start/context/resume commands also accept **--backend opencode**. OpenCode runs use the CLI's own permissions and require workspace-write scheduling; --read-only is rejected for this backend. Interactive terminal mode remains Codex-only. The dashboard supports managed headless tasks and fresh follow-ups.
+
+## Secret filtering
+
+Context packets and agent file tools skip credential paths: `.env*`, SSH/GPG/cloud/Kubernetes/Docker config folders (`.ssh`, `.aws`, `.azure`, `.gcloud`, `.gnupg`, `.kube`, `.docker`, `.terraform.d`, `secrets`, `credentials`), private keys and keystores (`.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `id_rsa`/`id_dsa`/`id_ecdsa`/`id_ed25519`), Terraform variables and state (`.tfvars`, `.tfstate`), `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.my.cnf`, `.htpasswd`, `kubeconfig`, `secrets.{yml,yaml,json}`, `service-account*` and `*-credentials.json`. Text that reaches providers or logs is also redacted for common token shapes (OpenAI/Anthropic `sk-`, GitHub, GitLab, AWS, Google API, Slack, Stripe, Hugging Face, npm, JWTs, `Authorization:` headers, passwords in URLs and `key = value` secrets). This is best-effort; inspect packets before sending sensitive projects and add `.agentctlignore` rules for anything else.
 
 ## Executable paths and command approval
 
@@ -82,13 +87,11 @@ Edit `.agentctl/config.toml` in the project. Unknown keys are rejected to expose
 
 The local packet allowance + output allowance + 512 must fit the configured local context. This check uses a heuristic estimate and does not guarantee model-token fit. A packet budget is not a total-run token cap: later Codex tool calls and conversation turns add tokens. Actual hosted account limits are managed by the provider.
 
-## Job graph format
+## Workflow prerequisites
 
-See `examples/team.json` for an executable shape. Each job requires a unique ID and a nonempty goal. Optional fields are backend, permission, includes, model, depends_on, and write_scope. The graph must be acyclic and all dependencies must exist.
+Single and feedback workflows can declare an ordered `prerequisites` array of distinct read-only agents. The controller runs them once before the lead, passes their findings to the lead, and stops if a prerequisite fails. Feedback reviewers also receive the findings.
 
-`write_scope` accepts relative paths, directory prefixes, or fnmatch-style globs. The default is the whole repository. Scopes are audited against scanned text files; ignored/oversized/binary files are not covered. An empty list currently uses the default whole-repository audit scope, so use `permission: read-only` for readers rather than treating an empty scope as a sandbox.
-
-A dependency's successful execution allows the next job to start; it does not certify the dependency's reasoning. Ask the final worker to inspect evidence and verify assumptions.
+Managed agent `write_scope` accepts relative paths, directory prefixes, and fnmatch-style globs. Use an empty list for a read-only role. Glass audits changes after execution, and filesystem enforcement depends on the selected backend.
 
 ## Managed skills
 
@@ -104,7 +107,7 @@ Managed agent declarations accept `"skills": ["ponytail"]`. The `agents list` an
 
 ## Exit codes and failure records
 
-Normal success is exit 0. Managed runs return 0 only when the loop outcome is `accepted` (feedback or swarm) or `completed` (an `agents ask` task whose required checks passed); `checks_failed`, `rejected`, `limit_reached`, `failed` and `cancelled` return 1. `agents apply` returns 1 when integration checks fail. A failed scripted run or team returns 1; invalid arguments/configuration or a missing runtime usually returns 2. `verify` returns a conventional nonzero check code when possible. An interrupted top-level command returns 130, though an interrupted active run can return 1 after persisting its cancellation state.
+Normal success is exit 0. Managed runs return 0 only when the outcome is `accepted` for feedback or swarm or `completed` for a single workflow whose required checks passed. `checks_failed`, `rejected`, `limit_reached`, `failed` and `cancelled` return 1. `agents apply` returns 1 when integration checks fail. Failed scripted runs return 1. Invalid arguments or configuration usually return 2. `verify` returns a conventional nonzero check code when possible. An interrupted top-level command returns 130, though an interrupted active run can return 1 after persisting its cancellation state.
 
 No automatic retries occur. Merges happen only through a swarm's explicit integration step (`apply_winner` or `agents apply`), which refuses to run if scanned project files changed since the swarm started. After a crash, a record can remain `running`; inspect its artifacts and start a fresh continuation. Locks are released by the OS when the holding process exits. Do not delete the SQLite file to clear a lock.
 

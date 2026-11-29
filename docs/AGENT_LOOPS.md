@@ -12,7 +12,7 @@ source .venv/bin/activate
 python3 -m pip install -e ".[agents]"
 ~~~
 
-The optional agents extra installs Claude Agent SDK and jsonschema. The original CLI/dashboard still works without those extras. The SDK bundles its Claude Code runtime. Set provider authentication in the environment before making model calls, for example:
+The optional agents extra installs Claude Agent SDK, jsonschema and the official `mcp` SDK (used to give Codex and OpenCode agents Glass's tools in one session). The original CLI/dashboard still works without those extras. The SDK bundles its Claude Code runtime. Set provider authentication in the environment before making model calls, for example:
 
 ~~~bash
 export ANTHROPIC_API_KEY="your-key"
@@ -60,7 +60,15 @@ On revise, the controller sends feedback plus measured check evidence to the wor
 
 The `peers` array grants outbound permission by name. To allow notes in both directions, list each agent in the other's definition. Sending a message queues it for the recipient. Calling a peer starts a managed invocation and delivers its result to the caller. A peer can send a note back to its active caller. Glass checks delegation depth, rejects recursive calls, and requires a delegated writer's scope to fit inside the caller's scope before launch.
 
-Claude SDK agents use the tools above. A Codex, OpenCode, local Ollama or codex-local agent with assigned peers can return one structured operation per turn. For example, `{"turn":{"call_agent":{"agent":"advisor","task":"Check the CSV interface."}}}` requests a peer. Glass validates each request, executes it, and starts a fresh provider turn with recent addressed mail and previews of the last four exchanges. The agent finishes with `final` containing its usual worker result or review decision. Each native turn has a linked run with the provider's output and reported usage. Full peer requests and results are recorded in the controller events.
+Claude SDK agents use the tools above through an in-process MCP server.
+
+**Codex and OpenCode agents get the same tools over MCP, inside one provider session.** When such an agent has peers, skills or project tools, Glass opens a short-lived loopback endpoint for that invocation and starts the CLI with a `glass` MCP server (`agentctl.mcp_bridge`). Codex gets it through per-run `-c mcp_servers.glass.*` overrides and OpenCode through `OPENCODE_CONFIG_CONTENT`. Your own CLI configuration files are not modified. The agent can call `call_agent`, `send_message`, `read_messages`, `read_skill`, `project_<name>` and the evidence tools as often as it needs, and then returns its final JSON. Every call runs through the same controller as before, so depth limits, recursion blocking, write-scope containment, budgets, events and evidence are unchanged. Glass's file tools are not offered, because these CLIs edit files with their own sandboxed tools. The endpoint accepts only a random per-session token, read from a 0600 file, and it closes when the CLI exits; calls still running at that point are cancelled. In a measured run (a Codex lead asking a Codex helper for one fact), MCP used 2 provider runs and 121k input tokens, compared with 5 runs and 264k for the turn protocol below.
+
+Set `"tool_transport"` on an agent to choose `auto`, `mcp`, or `turns`. Auto uses MCP for Codex and OpenCode agents when the `mcp` package is installed. A `codex-local` agent that can delegate to another local agent uses turns so each call can acquire the local model lock. Direct Ollama agents also use turns. Agents without peers, skills or project tools run one plain provider turn.
+
+Each MCP session handles one Glass tool call at a time. A delegated agent gets its own session for nested calls. If a session closes during a project command, Glass stops the command's process group and waits for it to exit before releasing the workspace.
+
+**Turn protocol.** A local Ollama agent, or any native agent using `turns`, returns one structured operation per turn. For example, `{"turn":{"call_agent":{"agent":"advisor","task":"Check the CSV interface."}}}` requests a peer. Glass validates each request, executes it, and starts a fresh provider turn with recent addressed mail and previews of the last four exchanges. The agent finishes with `final` containing its usual worker result or review decision. Each native turn has a linked run with the provider's output and reported usage. Full peer requests and results are recorded in the controller events.
 
 In `examples/agents-mixed.json`, the default workflow starts with the Claude SDK coordinator. Choose `--workflow codex-led` to start with the Codex coder, which consults a Claude SDK advisor before the check and review. Select each agent's backend and optional model in the project configuration. Each runtime uses its existing authentication.
 
@@ -211,7 +219,9 @@ For existing commands that do not consume JSON stdin, use entire-argument placeh
 }
 ~~~
 
-A value remains one literal argument. The wrapper does not evaluate shell syntax. Nested fields can use {input.parameters.lookback}; static paths can use {project_root} and {output_dir}. cwd is an optional relative project directory.
+A value remains one literal argument. The wrapper does not evaluate shell syntax. A substituted value that starts with `-` (including negative numbers) is refused, because the command could read it as an option (for example `pytest -p plugin` or `git --upload-pack=…`). Set `"allow_option_like_inputs": true` on a tool that needs such values, and prefer putting `--` before placeholders when the command supports it.
+
+Local Ollama agents (`local`, `codex-local`) can only be assigned tools whose `input_schema` leaves no free text. Every string needs `enum`, `const` or an anchored `pattern` (`^…$`), and every object needs `"additionalProperties": false`. Numbers and booleans are fine. Small local models are easily steered by instructions hidden in the files they read, so the schema is what limits them. Hosted agents are not restricted this way. Nested fields can use {input.parameters.lookback}; static paths can use {project_root} and {output_dir}. cwd is an optional relative project directory.
 
 Choose format=text for ordinary output or format=json for adapters. Add output_schema to JSON tools to validate output; an invalid result fails its contract even with process exit zero. Schemas must be self-contained. Write large reports/tables/plots to output_dir and return compact summaries/artifact references.
 
@@ -271,7 +281,7 @@ Optional external MCP definitions can be placed in mcp_servers. Assign server na
 
 Each workflow defines max_iterations, max_agent_calls, max_tool_calls, max_depth, timeout_seconds, max_turns_per_agent and max_reported_cost_usd.
 
-- Each delegation consumes a managed agent call. Each peer request consumes a managed tool call. `max_turns_per_agent` bounds the number of native provider launches for one managed invocation, including its final response. CLI-internal tool use stays under the CLI's own policies.
+- Each delegation consumes a managed agent call. Each peer request consumes a managed tool call. `max_turns_per_agent` bounds the number of native provider launches for one managed invocation under the turn protocol (including its final response), and the number of Glass tool calls in one MCP session. CLI-internal tool use stays under the CLI's own policies.
 - Reported cost is a client estimate, can overshoot on a call, and can be unavailable for native peers. Missing usage/cost is unreported rather than zero.
 - SDK custom file tools enforce paths/scopes. Registered commands and MCP servers are trusted capabilities running under their host/runtime permissions. This wrapper is not a general OS sandbox.
 - Writers stay exclusive in one checkout. Swarm candidates write concurrently only in separate Git worktrees; the user's checkout changes only through the explicit, freshness-checked integration step. Audits cover scanned text and exclude documented ignored/generated/oversized/binary paths; they do not automatically roll back changes.

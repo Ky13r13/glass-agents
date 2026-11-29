@@ -12,11 +12,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from .common import UserError
+from .common import GIT_SAFE_CONFIG, UserError
 
 IDENTITY = {"GIT_AUTHOR_NAME": "agentctl", "GIT_AUTHOR_EMAIL": "agentctl@localhost",
             "GIT_COMMITTER_NAME": "agentctl", "GIT_COMMITTER_EMAIL": "agentctl@localhost"}
-SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "gc.auto=0"]
+SAFE = [*GIT_SAFE_CONFIG, "-c", "commit.gpgsign=false", "-c", "gc.auto=0"]
 # Agent state inside the project or a candidate workspace never becomes part of a candidate.
 EXCLUDE = ["--", ":/", ":(exclude).agentctl"]
 
@@ -79,18 +79,18 @@ def commit(project, message):
 
 
 def diff(project, base, head, limit=None):
-    text = git(project, "diff", "--binary", base, head).stdout.decode(errors="replace")
+    text = git(project, "diff", "--binary", "--no-ext-diff", "--no-textconv", base, head).stdout.decode(errors="replace")
     return text if limit is None or len(text) <= limit else text[:limit] + "\n[diff truncated]\n"
 
 
 def diff_stat(project, base, head):
-    return git(project, "diff", "--stat", base, head).stdout.decode(errors="replace")[:4000]
+    return git(project, "diff", "--stat", "--no-ext-diff", "--no-textconv", base, head).stdout.decode(errors="replace")[:4000]
 
 
 def changed_files(project, base, head):
     """Changed paths relative to the project; paths outside it are returned with a leading '../'."""
     top, prefix = repository(project)
-    raw = git(project, "diff", "--name-only", "-z", base, head).stdout.decode(errors="replace")
+    raw = git(project, "diff", "--name-only", "--no-ext-diff", "-z", base, head).stdout.decode(errors="replace")
     result = []
     for path in filter(None, raw.split("\0")):
         if not prefix:

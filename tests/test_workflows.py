@@ -20,7 +20,6 @@ from agentctl.context import build_packet
 from agentctl.local import Ollama, benchmark
 from agentctl.project import guidance_sources, initialize, inventory, snapshot
 from agentctl.runner import execute_run, prepare_run, verification_state, verify
-from agentctl.team import run_team, validate_plan
 
 
 FAKE_CODEX = r'''#!/usr/bin/env python3
@@ -57,6 +56,10 @@ if "SIM_FLOOD" in ident:
     sys.stderr.write("diagnostic\n" * 12000)
     sys.stderr.flush()
 answer = "Inspected the supplied task. Verification has not been run."
+if "--output-schema" in args:
+    schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
+    if "decision" in schema.get("properties", {}):
+        answer = json.dumps({"decision": "accept", "feedback": "Fixture review."})
 Path(args[args.index("--output-last-message") + 1]).write_text(answer)
 print(json.dumps({"type":"item.completed", "item":{"type":"agent_message", "text":answer}}), flush=True)
 print(json.dumps({"type":"turn.completed", "usage":{"input_tokens":200,"cached_input_tokens":50,"output_tokens":30}}), flush=True)
@@ -251,32 +254,6 @@ class Workspace(BaseWorkspace):
         (self.root / ".agentctl/runs").symlink_to(self.base)
         with self.assertRaises(UserError):
             load_config(self.root)
-
-    def test_dependency_cycle_is_rejected(self):
-        with self.assertRaisesRegex(UserError, "cycle"):
-            validate_plan({"version": 1, "jobs": [{"id":"a", "goal":"a", "depends_on":["b"]}, {"id":"b", "goal":"b", "depends_on":["a"]}]})
-
-    def test_team_parallel_readers_then_writer(self):
-        trace = self.base / "trace.jsonl"
-        plan = {"version":1, "goal":"Team test", "jobs":[
-            {"id":"a", "goal":"SIM_PAUSE reader A", "permission":"read-only"},
-            {"id":"b", "goal":"SIM_PAUSE reader B", "permission":"read-only"},
-            {"id":"c", "goal":"SIM_WRITE implementation", "permission":"workspace-write", "depends_on":["a","b"]}]}
-        with patch.dict(os.environ, {"AGENTCTL_TEST_TRACE": str(trace)}), redirect_stdout(io.StringIO()):
-            result = run_team(self.root, self.cfg, plan)
-        self.assertTrue(result["successful"], result)
-        events = [json.loads(x) for x in trace.read_text().splitlines()]
-        starts = {e["goal"]: e["time"] for e in events if e["stage"] == "start"}
-        ends = {e["goal"]: e["time"] for e in events if e["stage"] == "end"}
-        self.assertLess(max(starts["SIM_PAUSE reader A"], starts["SIM_PAUSE reader B"]), min(ends["SIM_PAUSE reader A"], ends["SIM_PAUSE reader B"]))
-        self.assertGreaterEqual(starts["SIM_WRITE implementation"], max(ends["SIM_PAUSE reader A"], ends["SIM_PAUSE reader B"]))
-
-    def test_failed_dependency_blocks_writer(self):
-        plan = {"version":1, "jobs":[{"id":"a", "goal":"SIM_FAIL"}, {"id":"b", "goal":"SIM_WRITE", "permission":"workspace-write", "depends_on":["a"]}]}
-        with redirect_stdout(io.StringIO()):
-            result = run_team(self.root, self.cfg, plan)
-        self.assertEqual(result["status"]["b"], "blocked")
-        self.assertFalse((self.root / "result.py").exists())
 
 
 class LocalWorkspace(BaseWorkspace):

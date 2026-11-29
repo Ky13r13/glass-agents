@@ -22,11 +22,17 @@ async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
     turn_limit = runtime.workflow["max_turns_per_agent"]
     assistant_turns = 0
     sdk_tools = []
+    from .tool_broker import CALL_CHAIN
+    chain = CALL_CHAIN.get()
+    call_lock = asyncio.Lock()
     for name, (description, input_schema) in runtime.tool_definitions(actor).items():
         def make_handler(action):
             async def handler(arguments):
+                # SDK handlers may run outside this task's context; restore the delegation chain explicitly.
+                token = CALL_CHAIN.set(chain)
                 try:
-                    result = await runtime.tool(actor, action, arguments, stack)
+                    async with call_lock:
+                        result = await runtime.tool(actor, action, arguments, stack)
                     raw = json.dumps(clean(result), ensure_ascii=False)
                     if len(raw) > 28000:
                         raw = json.dumps({"preview": raw[:24000], "truncated": True,
@@ -34,6 +40,8 @@ async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
                     return {"content": [{"type": "text", "text": raw}]}
                 except Exception as exc:
                     return {"content": [{"type": "text", "text": str(exc)}], "is_error": True}
+                finally:
+                    CALL_CHAIN.reset(token)
             return handler
         sdk_tools.append(tool(name, description, input_schema)(make_handler(name)))
     server = create_sdk_mcp_server(name="agentctl", version="0.4.0", tools=sdk_tools)

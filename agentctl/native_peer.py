@@ -1,18 +1,25 @@
-"""Run native providers one turn at a time and route their peer requests through Glass."""
+"""Run native provider agents and route their peer requests through the Glass controller.
+
+Codex and OpenCode get Glass's tools over MCP inside one provider session (mcp_call).
+Ollama, and agents configured with tool_transport "turns", use the one-operation-per-turn
+JSON protocol (native_call's loop): Glass runs the requested operation and starts a fresh
+provider turn with recent exchanges.
+"""
 from __future__ import annotations
 
-import asyncio
 from collections import deque
 import json
 import math
 from pathlib import Path
-import threading
+import time
 
 from .adapters import event_summary
 from .agent_config import validate_value
 from .agent_runtime import BudgetReached, clean, object_schema, read_mail
 from .common import Store, UserError, digest, new_id, read_text, write_json, write_text
+from .processes import run_process_thread
 from .runner import execute_run, prepare_run
+from .tool_broker import NATIVE_FILE_TOOLS, ToolSession, bridge_command, uses_mcp
 
 
 def turn_schema(runtime, actor, final_schema):
@@ -45,16 +52,7 @@ def preview(value, limit):
     return text if len(text) <= limit else text[:limit] + " [truncated]"
 
 
-class TurnStop(threading.Event):
-    def __init__(self, workflow_stop):
-        super().__init__()
-        self.workflow_stop = workflow_stop
-
-    def is_set(self):
-        return super().is_set() or self.workflow_stop.is_set()
-
-
-async def run_turn(runtime, actor, contract, schema, turn, call_id):
+async def run_turn(runtime, actor, contract, schema, turn, call_id, mcp_bridge=None, tool_timeout=None):
     agent = runtime.agent_spec(actor)
     backend = agent["backend"]
     if backend != "local":
@@ -64,7 +62,8 @@ async def run_turn(runtime, actor, contract, schema, turn, call_id):
     permission = "workspace-write" if agent["write_scope"] else "read-only"
     record = prepare_run(runtime.root, runtime.cfg, runtime.goal, backend, permission,
                          model=agent.get("model"), write_scope=agent["write_scope"],
-                         parent=runtime.folder.name, managed_contract=contract)
+                         parent=runtime.folder.name, managed_contract=contract, mcp_bridge=mcp_bridge,
+                         tool_timeout=tool_timeout)
     schema_path = Path(record["folder"]) / "output-schema.json"
     write_json(schema_path, schema)
     record.update(output_schema_file=str(schema_path), output_schema_sha256=digest(read_text(schema_path)))
@@ -76,14 +75,10 @@ async def run_turn(runtime, actor, contract, schema, turn, call_id):
         if event:
             runtime.emit("peer.event", actor, event=event_summary(event), run_id=child["id"])
 
-    stop = TurnStop(runtime.stop)
-    job = asyncio.create_task(asyncio.to_thread(execute_run, runtime.root, runtime.cfg, record, stop, False, True, observe))
-    try:
-        result = await asyncio.shield(job)
-    except asyncio.CancelledError:
-        stop.set()
-        await job  # Keep the workspace lock until the child process group has exited.
-        raise
+    def run(stop):
+        return execute_run(runtime.root, runtime.cfg, record, stop, False, True, observe)
+
+    result = await run_process_thread(run, runtime.stop)
     account(runtime, result)
     if result["status"] == "scope_violation":
         runtime.state["integrity_failure"] = True
@@ -93,10 +88,54 @@ async def run_turn(runtime, actor, contract, schema, turn, call_id):
     return Path(result["folder"]) / "answer.md"
 
 
+def parse_answer(answer, actor, *, allow_text=False):
+    raw = read_text(answer)
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        if not allow_text:
+            raise UserError(f"Managed agent {actor} returned invalid JSON.") from exc
+        # Existing single-turn native workers may report a plain-text summary.
+        return {"summary": raw[:18000], "artifacts": [str(answer)]}
+
+
+async def mcp_call(runtime, actor, prompt, stack, final_schema, call_id):
+    """One provider session; Glass tools are served over MCP and executed by the controller."""
+    agent = runtime.agent_spec(actor)
+    tools = sorted(name for name in runtime.tool_definitions(actor) if name not in NATIVE_FILE_TOOLS)
+    limit = runtime.workflow["max_turns_per_agent"]
+    role = f"{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n{prompt}\n"
+    if agent["peers"]:
+        roster = {name: runtime.agent_spec(name)["backend"] for name in agent["peers"]}
+        role += f"\nAssigned peers: {json.dumps(roster)}."
+    if agent["project_tools"]:
+        role += ("\nAssigned project commands: " +
+                 json.dumps({n: runtime.config["tools"][n]["description"] for n in agent["project_tools"]}) +
+                 " (tools named project_<name>).")
+    role += ("\nGlass tools are available through the MCP server named glass: " + ", ".join(tools) + ". "
+             "call_agent runs a peer now and returns its result; send_message queues a note for a peer; "
+             "read_messages shows notes addressed to you; read_skill loads an assigned skill. "
+             f"You can use them during this session, up to {limit} calls in total. Do not start nested agentctl runs.")
+    mail = read_mail(runtime.folder, actor)[-15:]
+    role += f"\nRecent messages addressed to you: {json.dumps(clean(mail), ensure_ascii=False)}"
+    role += f"\nWhen finished, return only JSON matching this schema:\n{json.dumps(final_schema)}"
+    async with runtime.action_guard.hold():
+        runtime.budget()
+        # Relayed calls (including delegated peers) must finish before this session's deadline.
+        timeout = max(30, int(runtime.deadline - time.monotonic()) + 30)
+        async with ToolSession(runtime, actor, stack, runtime.loop_folder / "mcp", limit) as session:
+            runtime.emit("peer.transport", actor, call_id=call_id, transport="mcp", tools=tools)
+            answer = await run_turn(runtime, actor, role, final_schema, 1, call_id,
+                                    mcp_bridge=bridge_command(session.session_file), tool_timeout=timeout)
+    return parse_answer(answer, actor)
+
+
 async def native_call(runtime, actor, prompt, stack, final_schema, reviewer, call_id):
     agent = runtime.agent_spec(actor)
     peers = agent["peers"]
     has_actions = bool(peers or agent["skills"] or agent["project_tools"])
+    if has_actions and uses_mcp(actor, runtime.config["agents"]):
+        return await mcp_call(runtime, actor, prompt, stack, final_schema, call_id)
     schema = turn_schema(runtime, actor, final_schema) if has_actions else final_schema
     role = (f"{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n{prompt}\n"
             f"Return only JSON matching this schema:\n{json.dumps(schema)}")
@@ -114,7 +153,7 @@ async def native_call(runtime, actor, prompt, stack, final_schema, reviewer, cal
     loaded_skills = {}
     limit = runtime.workflow["max_turns_per_agent"]
     for turn in range(1, limit + 1):
-        async with runtime.action_guard:
+        async with runtime.action_guard.hold():
             runtime.budget()
             mail = read_mail(runtime.folder, actor)[-15:]
             contract = f"{role}\nRecent messages addressed to you: {json.dumps(clean(mail), ensure_ascii=False)}"
@@ -123,14 +162,7 @@ async def native_call(runtime, actor, prompt, stack, final_schema, reviewer, cal
             if loaded_skills:
                 contract += "\nLoaded skill instructions:\n" + "\n\n".join(loaded_skills.values())
             answer = await run_turn(runtime, actor, contract, schema, turn, call_id)
-        raw = read_text(answer)
-        try:
-            response = json.loads(raw)
-        except ValueError as exc:
-            if has_actions or reviewer:
-                raise UserError(f"Managed agent {actor} returned invalid JSON.") from exc
-            # Existing single-turn native workers may report a plain-text summary.
-            return {"summary": raw[:18000], "artifacts": [str(answer)]}
+        response = parse_answer(answer, actor, allow_text=not (has_actions or reviewer))
         if not has_actions:
             return response
         validate_value(response, schema)

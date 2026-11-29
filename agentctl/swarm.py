@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fnmatch
 import json
 from pathlib import Path
 import shutil
@@ -21,7 +20,7 @@ import time
 from . import worktree
 from .agent_runtime import AgentRuntime, BudgetReached, clean, read_mail
 from .common import UserError, new_id, now, state_dir, write_json, write_text
-from .project import redact, snapshot
+from .project import in_scope, redact, snapshot
 
 CRITIC_SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -33,10 +32,6 @@ CRITIC_SCHEMA = {
 LOCAL = {"local", "codex-local"}
 NOTE = ("Acceptance means the leading candidate passed the configured checks, received enough critic accepts "
         "and held the lead for the configured rounds. It is not a general correctness guarantee.")
-
-
-def in_scope(path, scopes):
-    return any(fnmatch.fnmatch(path, s) or path.startswith(s.rstrip("/") + "/") for s in scopes)
 
 
 def check_summary(checks):

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import json
 import os
 from pathlib import Path
@@ -11,11 +10,11 @@ import sys
 import threading
 import time
 
-from .common import Store, UserError, digest, local_lock, new_id, now, read_text, safe_terminal, state_dir, write_json, write_text
+from .common import package_env, Store, UserError, digest, local_lock, new_id, now, read_text, safe_terminal, state_dir, write_json, write_text
 from .context import build_packet, packet_summary
 from .local import Ollama
 from .processes import managed_process, pipe_chunks
-from .project import changed_since, guidance_sources, redact, snapshot
+from .project import changed_since, guidance_sources, in_scope, redact, snapshot
 from .adapters import opencode_command, provider_argv
 
 
@@ -89,10 +88,39 @@ def stream_process(argv, cwd, input_path, folder, timeout, consume, stop=None, e
         raise UserError(f"Could not run {argv[0]}: {exc}") from exc
 
 
-def codex_command(cfg, root, output_path, permission, model=None, backend="codex", output_schema=None):
+def toml_value(value):
+    # JSON strings, numbers and string arrays are valid TOML values.
+    return json.dumps(value, ensure_ascii=False)
+
+
+def codex_mcp_args(bridge, timeout):
+    """Per-run Codex config adding the Glass MCP bridge; the user's config.toml is not modified."""
+    prefix = "mcp_servers.glass."
+    return ["-c", prefix + "command=" + toml_value(bridge[0]), "-c", prefix + "args=" + toml_value(bridge[1:]),
+            "-c", prefix + "startup_timeout_sec=30", "-c", prefix + f"tool_timeout_sec={int(timeout)}",
+            "-c", prefix + 'default_tools_approval_mode="approve"']
+
+
+def opencode_mcp_env(bridge, timeout):
+    """Per-run OpenCode config (merged over the user's) adding the Glass MCP bridge."""
+    supplied = os.environ.get("OPENCODE_CONFIG_CONTENT")
+    try:
+        content = json.loads(supplied) if supplied else {}
+    except ValueError:
+        content = {}
+    content = content if isinstance(content, dict) else {}
+    servers = content.get("mcp") if isinstance(content.get("mcp"), dict) else {}
+    content["mcp"] = dict(servers, glass={"type": "local", "command": bridge, "enabled": True, "timeout": 30000})
+    return dict(os.environ, OPENCODE_CONFIG_CONTENT=json.dumps(content))
+
+
+def codex_command(cfg, root, output_path, permission, model=None, backend="codex", output_schema=None, mcp_bridge=None,
+                  tool_timeout=None):
     cmd = [*provider_argv(cfg, "codex"), "--ask-for-approval", "never", "exec", "--json", "--color", "never",
            "--sandbox", permission, "-c", "features.multi_agent=false", "--cd", str(root),
            "--output-last-message", str(output_path)]
+    if mcp_bridge:
+        cmd += codex_mcp_args(mcp_bridge, tool_timeout or cfg["timeout_seconds"])
     if not (root / ".git").exists():
         cmd.append("--skip-git-repo-check")
     if backend == "codex-local":
@@ -105,7 +133,8 @@ def codex_command(cfg, root, output_path, permission, model=None, backend="codex
 
 
 def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", includes=(), budget=None,
-                carry="", extra="", parent=None, model=None, write_scope=None, managed_contract=None):
+                carry="", extra="", parent=None, model=None, write_scope=None, managed_contract=None, mcp_bridge=None,
+                tool_timeout=None):
     if backend == "opencode" and permission != "workspace-write":
         raise UserError("OpenCode runs use CLI-managed permissions and require workspace-write exclusive scheduling.")
     if backend == "claude-sdk" and permission != "workspace-write":
@@ -123,6 +152,10 @@ def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", 
               "root": str(root), "includes": list(includes), "budget": budget,
               "write_scope": write_scope or ["**"], "manifest": manifest,
               "before": snapshot(root, cfg), "commands_observed": [], "checks": [], "usage": {}, "thread_id": None}
+    if mcp_bridge:
+        if backend not in {"codex", "codex-local", "opencode"}:
+            raise UserError("Only Codex and OpenCode runs can attach the Glass MCP bridge.")
+        record.update(mcp_bridge=list(mcp_bridge), tool_timeout=tool_timeout)
     Store(root).save(record)
     return record
 
@@ -329,9 +362,7 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
             if operator_access:
                 input_data = json.dumps(dict(request, operator_access=operator_access)).encode("utf-8")
             cmd = [sys.executable, "-m", "agentctl.feedback_worker"]
-            env = dict(os.environ, PYTHONUTF8="1")
-            package_path = str(Path(__file__).parent.parent)
-            env["PYTHONPATH"] = package_path + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            env = package_env()
             input_path = request_path
         elif backend == "local":
             request_path = folder / "local-request.json"
@@ -340,17 +371,15 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
                 request["schema"] = json.loads(read_text(schema))
             write_json(request_path, request)
             cmd = [sys.executable, "-m", "agentctl.local_worker"]
-            env = dict(os.environ, PYTHONUTF8="1")
-            package_path = str(Path(__file__).parent.parent)
-            env["PYTHONPATH"] = package_path + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            env = package_env()
             input_path = request_path
         elif backend == "opencode":
             cmd = opencode_command(cfg, root, packet, record["permission"], record["model"])
-            env = None
+            env = opencode_mcp_env(record["mcp_bridge"], record.get("tool_timeout")) if record.get("mcp_bridge") else None
             input_path = os.devnull
         else:
             cmd = codex_command(cfg, root, folder / "answer.md", record["permission"], record["model"], backend,
-                                record.get("output_schema_file"))
+                                record.get("output_schema_file"), record.get("mcp_bridge"), record.get("tool_timeout"))
             env = None
             input_path = packet
         write_json(folder / "launch.json", {"argv": cmd, "cwd": str(root), "backend": backend})
@@ -377,7 +406,7 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         record["after"] = snapshot(root, cfg)
         record["changes"] = changed_since(record["before"], record["after"])
         changed = record["changes"]["added"] + record["changes"]["changed"] + record["changes"]["removed"]
-        out_of_scope = [p for p in changed if not any(fnmatch.fnmatch(p, pat) or p.startswith(pat.rstrip("/") + "/") for pat in record["write_scope"])]
+        out_of_scope = [p for p in changed if not in_scope(p, record["write_scope"])]
         if out_of_scope:
             record.update(status="scope_violation", out_of_scope=out_of_scope)
         if record["permission"] == "read-only" and changed:

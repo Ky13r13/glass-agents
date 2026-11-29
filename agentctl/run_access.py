@@ -31,6 +31,8 @@ def validate_agent_access(config, workflow, actor, scopes):
     kind = config["workflows"][workflow]
     if scopes and (kind.get("reviewer") == actor or agent["backend"] in {"local", "codex-local"}):
         raise UserError("Reviewers and Ollama agents must stay read-only.")
+    if scopes and actor in kind.get("prerequisites", []):
+        raise UserError("Prerequisite agents must stay read-only.")
     if agent["backend"] == "opencode":
         raise UserError("OpenCode access is managed by its own CLI.")
 

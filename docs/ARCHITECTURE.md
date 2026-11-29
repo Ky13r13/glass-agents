@@ -26,6 +26,7 @@ flowchart TD
 | worktree.py | Git baseline from the working tree via a temporary index, detached worktrees, candidate commits/diffs, resets, review branches and patch application; hooks disabled. |
 | claude_bridge.py / feedback_worker.py | Optional SDK sessions, in-process MCP tools, hook events, structured results and isolated worker lifecycle. |
 | dashboard.py and web/ | Loopback GUI, session-token HTTP API, queued tasks, dependency handoffs, cancellation and packaged interface assets. |
+| tool_broker.py / mcp_bridge.py | Per-invocation loopback tool endpoint and the stdio MCP server Codex/OpenCode launch to reach it; action guard and delegation chain. |
 | adapters.py | OpenCode command adapter, display event normalization, public connection hints and Linux process socket sampling. |
 | `common.py` | Configuration validation, atomic writes, advisory locks, timestamps, hashes, SQLite records. |
 | `project.py` | File filtering, inventory, manifest-derived commands, helper recommendations, ranking, instruction discovery estimates, source snapshots. |
@@ -35,6 +36,12 @@ flowchart TD
 | `local_worker.py` | Isolated HTTP client process so the parent can cancel or time-bound a local request. |
 | `team.py` | Explainable planning heuristic, graph validation, dependency scheduling and exclusive writes. |
 | `cli.py` | Commands, interactive Codex launch, continuation flow, and human-readable output. |
+
+## Git and scanning safeguards
+
+Every Git command Glass runs passes `-c core.fsmonitor=false -c core.hooksPath=<null device> -c diff.external= -c core.sshCommand= -c protocol.ext.allow=never`, and candidate diffs use `--no-ext-diff --no-textconv`. Repository-local Git configuration can otherwise name programs that Git runs during read-only commands. Clean/smudge filters declared through `.gitattributes` with a filter command in `.git/config` are not disabled; `.git/config` changes during runs are reported as protected-file violations.
+
+Snapshots reuse file hashes from a per-process cache keyed by size, mtime, ctime, inode and device. A file whose mtime or ctime is within two seconds of being examined is never cached (Git's "racily clean" rule), so a quick same-size edit is not missed. Restoring an old mtime does not hide an edit, because ctime still changes. The dashboard's run listing omits per-file snapshot maps.
 
 ## Source and state
 
@@ -99,7 +106,7 @@ CLI-launched Codex and OpenCode peers of a candidate keep their run records insi
 
 Version 0.4 adds an explicit feedback controller above the individual agent runtimes. Each iteration runs the configured worker, command checks and a read-only reviewer. The controller validates the decision and check freshness before accepting; revision feedback is addressed back to the worker for a new bounded iteration. This behavior is separate from the legacy fixed workflow graphs.
 
-SDK sessions expose only assigned custom tools and explicit MCP servers. Named peer calls select a configured backend; Codex/OpenCode/local peers reuse the existing runner. Native Codex peers receive an output schema. File and command actions remain serialized inside the managed workflow, which owns the project's exclusive operation lock.
+SDK sessions expose only assigned custom tools and explicit MCP servers. Named peer calls select a configured backend; Codex/OpenCode/local peers reuse the existing runner. Codex and OpenCode peers with Glass actions receive those tools over MCP for the whole invocation (`tool_broker.py`, `mcp_bridge.py`); Ollama peers use one operation per provider turn. A native session holds the action guard while it runs. Work done on its behalf (relayed project commands, delegated peers and their tools) may enter the guard through the delegation chain (`CALL_CHAIN`); unrelated work waits. Native Codex peers receive an output schema. File and command actions remain serialized inside the managed workflow, which owns the project's exclusive operation lock.
 
 The GUI monitors managed runs launched either by the dashboard or by the CLI. It preserves ownership: terminal-launched processes remain controlled in their terminal, while project-local mailbox feedback can be queued from either surface. Required command checks are also recorded as normal verification evidence, including output-contract failure and scanned-source freshness.
 
@@ -107,7 +114,7 @@ The GUI controller calls the existing prepare_run/execute_run functions. It prep
 
 The dashboard owns one project controller lock and takes the existing operation lock while its managed jobs are active. It schedules readers together and writers exclusively, including OpenCode jobs whose CLI-managed permissions are not represented as OS sandboxing. Built-in workflow role contracts compile through the existing validator; GUI dependencies pass bounded reported results with artifact paths.
 
-The frontend uses local HTML/CSS/JavaScript and polls a token-protected HTTP API. It renders provider content as text nodes. No network-loaded interface libraries, frontend build tools or third-party Python dependencies are required.
+The frontend uses local HTML/CSS/JavaScript and polls an HTTP API protected by a session cookie from a single-use terminal link plus a header token. It renders provider content as text nodes. No network-loaded interface libraries, frontend build tools or third-party Python dependencies are required.
 
 The OpenCode adapter uses its installed CLI's JSON interface and file attachments. A private standalone server is requested when supported. OpenCode authentication, provider routing and tool permission enforcement remain OpenCode responsibilities. Native subagents are discouraged in the task contract; only top-level managed jobs are controlled by this scheduler.
 

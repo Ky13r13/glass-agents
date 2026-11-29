@@ -1,5 +1,6 @@
 """Managed process trees and pipe events across POSIX and Windows."""
-from contextlib import contextmanager
+import asyncio
+from contextlib import contextmanager, suppress
 import os
 import queue
 import selectors
@@ -8,6 +9,40 @@ import shutil
 import signal
 import subprocess
 import threading
+
+
+class ProcessStop(threading.Event):
+    def __init__(self, parent):
+        super().__init__()
+        self.parent = parent
+
+    def is_set(self):
+        return super().is_set() or self.parent.is_set()
+
+
+async def run_process_thread(run, parent_stop):
+    """Signal the process group through its runner and join it before unwinding."""
+    stop = ProcessStop(parent_stop)
+    job = asyncio.create_task(asyncio.to_thread(run, stop))
+    try:
+        return await asyncio.shield(job)
+    except asyncio.CancelledError:
+        stop.set()
+        await wait_for_cleanup(job)
+        raise
+
+
+async def wait_for_cleanup(*tasks):
+    """Wait for teardown even if the owner receives another cancellation."""
+    pending = asyncio.gather(*tasks, return_exceptions=True)
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 def native_argv(argv):
@@ -65,14 +100,12 @@ def stop_group(process, grace):
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
         return
-    try:
+    with suppress(subprocess.TimeoutExpired):
         process.wait(timeout=grace)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            return
-        process.wait(timeout=3)
+    # The leader may exit on SIGTERM while descendants are still in the group.
+    with suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    process.wait(timeout=3)
 
 
 def pipe_chunks(process, check):

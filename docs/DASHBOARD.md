@@ -64,7 +64,7 @@ python3 -m agentctl -C /path/to/qte init
 python3 -m agentctl -C /path/to/qte dashboard
 ~~~
 
-The default URL is http://127.0.0.1:8765. Change the port with --port 8766. Use --no-browser to print the URL without trying to open it. The server binds only to IPv4 loopback.
+The default URL is http://127.0.0.1:8765. Glass prints a **single-use link** (`http://127.0.0.1:8765/?token=…`) in the terminal and opens it in your browser. Opening the link signs that browser in with a session cookie; the plain address shows a sign-in notice instead, because any local user or program can reach a loopback port. For a second browser, use the fresh link Glass prints after each sign-in. Change the port with --port 8766. Use --no-browser to print the URL without trying to open it. The server binds only to IPv4 loopback.
 
 Alternatively, run bash install.sh --replace, then use agentctl instead of python3 -m agentctl. The self-contained executable includes all HTML/CSS/JS; it works when launched from a different directory.
 
@@ -184,7 +184,7 @@ For optimization and experiment tracking, existing projects to integrate at the 
 
 The dashboard reuses the existing SQLite run store and artifacts. Its small additions inside the project's state directory are dashboard-jobs.json and dashboard.lock. Connection settings (executable paths) are saved in the user-level Glass config, not the project; an existing project dashboard-settings.json is ignored. No schema migration is required for existing runs. Older terminal runs appear in **History**.
 
-The HTTP API requires a random session token, checks Host/Origin, serves no cross-origin API, and confines artifact previews to a fixed allowlist. The dashboard is a trusted local application capable of launching your CLIs and explicit checks. Do not expose it as a public service.
+Pages and the HTTP API require a session cookie (HttpOnly, SameSite=Strict) obtained from the single-use terminal link, API calls also need a per-server header token that is only written into signed-in pages, and the server checks Host/Origin, serves no cross-origin API, and confines artifact previews to a fixed allowlist. The dashboard is a trusted local application capable of launching your CLIs and explicit checks. Do not expose it as a public service.
 
 ## Validation limits
 

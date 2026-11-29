@@ -13,7 +13,7 @@ py install 3.13
 py -3.13 -m agentctl dashboard --demo
 ```
 
-If the browser doesn’t open, visit [the local dashboard](http://127.0.0.1:8765). Press **Ctrl+C** in PowerShell to stop the demo.
+If the browser doesn’t open, copy the single-use link Glass prints in PowerShell (`http://127.0.0.1:8765/?token=…`) into your browser. The plain address only shows a sign-in notice. Press **Ctrl+C** in PowerShell to stop the demo.
 
 ## 2. Connect the AI you have
 

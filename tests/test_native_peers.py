@@ -63,13 +63,22 @@ else:
 
 
 class NativePeers(RuntimeWorkspace):
+    """The one-operation-per-turn protocol: used for Ollama, tool_transport "turns", and when mcp is not installed."""
+
+    def setUp(self):
+        super().setUp()
+        bridge = patch("agentctl.tool_broker.bridge_available", return_value=False)
+        bridge.start()
+        self.addCleanup(bridge.stop)
+
     def test_two_clis_exchange_mail_delegate_and_use_the_result_before_checked_review(self):
         self.fake.write_text(CLI_FIXTURE)
         self.cfg["opencode_bin"] = str(self.fake)
         config = starter_config()
-        config["agents"]["worker"].update(backend="opencode", write_scope=["note.txt"])
-        config["agents"]["advisor"].update(backend="codex", peers=["worker"])
-        config["agents"]["reviewer"].update(backend="codex", skills=["python-patterns"])
+        # This run's controller is a subprocess, so select the turn protocol through configuration.
+        config["agents"]["worker"].update(backend="opencode", write_scope=["note.txt"], tool_transport="turns")
+        config["agents"]["advisor"].update(backend="codex", peers=["worker"], tool_transport="turns")
+        config["agents"]["reviewer"].update(backend="codex", skills=["python-patterns"], tool_transport="turns")
         check = "from pathlib import Path; assert Path('note.txt').read_text() == 'cobalt\\n'"
         config["tools"]["note"] = {"argv": [sys.executable, "-c", check]}
         config["workflows"]["default"]["required_checks"] = ["note"]

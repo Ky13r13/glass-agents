@@ -9,6 +9,7 @@ import re
 
 from .common import UserError, digest, is_link, read_text, state_dir, write_json
 from .skills import validate_names
+from .tool_broker import delegates_to_local
 
 NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,39}")
 BACKENDS = {"claude-sdk", "codex", "opencode", "local", "codex-local"}
@@ -88,6 +89,36 @@ def validate_value(value, schema):
         raise UserError(f"Invalid {location}: {error.message}")
 
 
+def unconstrained(schema, where="input"):
+    """Return the first location where a schema accepts open-ended text, or None if fully constrained."""
+    if not isinstance(schema, dict):
+        return where
+    if "enum" in schema or "const" in schema:
+        return None
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            options = schema[key]
+            if not isinstance(options, list) or not options:
+                return where
+            return next((p for i, o in enumerate(options) if (p := unconstrained(o, f"{where}.{key}[{i}]"))), None)
+    kind = schema.get("type")
+    if kind in {"integer", "number", "boolean", "null"}:
+        return None
+    if kind == "string":
+        pattern = schema.get("pattern")
+        return None if isinstance(pattern, str) and pattern.startswith("^") and pattern.endswith("$") else where
+    if kind == "array":
+        return unconstrained(schema.get("items"), where + "[]")
+    if kind == "object":
+        if schema.get("additionalProperties", True) is not False or "patternProperties" in schema:
+            return where
+        properties = schema.get("properties", {})
+        if not isinstance(properties, dict):
+            return where
+        return next((p for key, value in properties.items() if (p := unconstrained(value, f"{where}.{key}"))), None)
+    return where
+
+
 def valid_name(value):
     return isinstance(value, str) and bool(NAME.fullmatch(value))
 
@@ -142,6 +173,8 @@ def validate_config(supplied):
         if not isinstance(spec["cwd"], str) or Path(spec["cwd"]).is_absolute() or ".." in Path(spec["cwd"]).parts:
             raise UserError(f"Tool {name} cwd must stay inside the project.")
         validate_schema(spec["input_schema"])
+        if not isinstance(spec.setdefault("allow_option_like_inputs", False), bool):
+            raise UserError(f"Tool {name} allow_option_like_inputs must be true or false.")
         if "output_schema" in spec:
             if spec["format"] != "json":
                 raise UserError(f"Tool {name} output_schema requires format=json.")
@@ -160,6 +193,11 @@ def validate_config(supplied):
             raise UserError(f"Unknown backend for {name}.")
         if not isinstance(agent.get("instructions"), str) or not agent["instructions"].strip() or len(agent["instructions"]) > 12000:
             raise UserError(f"Agent {name} needs instructions of at most 12000 characters.")
+        agent.setdefault("tool_transport", "auto")
+        if agent["tool_transport"] not in {"auto", "mcp", "turns"}:
+            raise UserError(f"Agent {name} tool_transport must be auto, mcp or turns.")
+        if agent["tool_transport"] == "mcp" and agent["backend"] not in {"codex", "codex-local", "opencode"}:
+            raise UserError(f"Agent {name} tool_transport mcp needs a codex, codex-local or opencode backend.")
         if agent.get("model") is not None and not isinstance(agent["model"], str):
             raise UserError(f"Agent {name} model must be a string.")
         for field in ("write_scope", "peers", "project_tools", "mcp_servers", "mcp_tools", "skills"):
@@ -179,8 +217,20 @@ def validate_config(supplied):
             raise UserError(f"Agent {name} mcp_tools must belong to its configured MCP servers.")
         if agent["backend"] in {"local", "codex-local"} and agent["write_scope"]:
             raise UserError("Local peers are read-only.")
+        if agent["backend"] in {"local", "codex-local"}:
+            # Small local models are easily steered by text in the files they read, so every
+            # value they can pass to a command must be limited to an explicit enum or anchored pattern.
+            for tool in agent["project_tools"]:
+                problem = unconstrained(tools[tool]["input_schema"])
+                if problem:
+                    raise UserError(f"Local agent {name} cannot use tool {tool}: its input_schema allows free text at {problem}. "
+                                    "Restrict every string with enum, const or an anchored pattern (^...$), and set "
+                                    "additionalProperties to false on objects.")
         if agent["backend"] == "opencode" and not agent["write_scope"]:
             raise UserError("OpenCode peers use CLI-managed permissions; give them an explicit write scope or use Codex/Claude SDK for readers.")
+    for name, agent in agents.items():
+        if agent["tool_transport"] == "mcp" and delegates_to_local(name, agents):
+            raise UserError(f"Agent {name} needs tool_transport turns to delegate to another local agent.")
     for name, workflow in workflows.items():
         if not valid_name(name) or not isinstance(workflow, dict):
             raise UserError("Each workflow needs a short name and an object definition.")
@@ -201,6 +251,12 @@ def validate_config(supplied):
             validate_swarm(name, workflow, agents)
         else:
             raise UserError(f"Workflow {name} type must be feedback, single, or swarm.")
+        prerequisites = workflow.get("prerequisites", [])
+        main_roles = (workflow.get("agent"), workflow.get("worker"), workflow.get("reviewer"))
+        if (not isinstance(prerequisites, list) or (kind == "swarm" and prerequisites)
+                or any(not isinstance(a, str) or a not in agents or a in main_roles or agents[a]["write_scope"]
+                       for a in prerequisites) or len(set(prerequisites)) != len(prerequisites)):
+            raise UserError(f"Workflow {name} prerequisites must be distinct read-only agents outside the main roles of a single or feedback workflow.")
         for key, default in LIMITS.items():
             workflow.setdefault(key, default)
             value = workflow[key]
@@ -351,6 +407,7 @@ def workflow_members(config, name):
         pending = [workflow["agent"]]
     else:
         pending = [workflow["worker"], workflow["reviewer"]]
+    pending.extend(workflow.get("prerequisites", []))
     members = set()
     while pending:
         agent = pending.pop()
@@ -361,10 +418,14 @@ def workflow_members(config, name):
 
 
 def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=(), demo=False, carry="", extra="", parent=None, model=None, budget=None,
-                     ask=None, replicas=None, rounds=None):
+                     ask=None, replicas=None, rounds=None, template=None):
     from .runner import prepare_run
-    config, source = load_agents(root, path)
-    if not demo:
+    if template is not None:
+        # A built-in template is Glass-owned and defines no project commands, so it needs no approval.
+        config, source = template, None
+    else:
+        config, source = load_agents(root, path)
+    if template is None and not demo:
         # Project tools and MCP servers run only after the operator approved this exact set.
         from .trust import require_trust
         require_trust(root, config)
@@ -394,6 +455,7 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
     frozen = Path(record["folder"]) / "agents-config.json"
     from .adapters import lead_identity
     write_json(frozen, config)
+    source = source or frozen
     record.update(agent_workflow=workflow, workflow_type=config["workflows"][workflow]["type"], agents_config_source=str(source),
                   agents_config_sha256=digest(read_text(source)), frozen_agents_sha256=digest(read_text(frozen)),
                   agent_names=list(config["agents"]), lead=lead_identity(root, cfg, config, workflow), loop_demo=demo)

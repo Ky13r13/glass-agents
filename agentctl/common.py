@@ -102,8 +102,33 @@ def read_text(path):
     return Path(path).read_text(encoding="utf-8", errors="replace")
 
 
+# Repository-local Git configuration can name programs that Git runs during ordinary
+# read commands (core.fsmonitor on status/ls-files, hooks, external diff drivers).
+# A cloned/extracted repository or a tampering agent controls that file, so every
+# Git command Glass runs disables those settings.
+GIT_SAFE_CONFIG = ["-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
+                   "-c", "diff.external=", "-c", "core.sshCommand=", "-c", "protocol.ext.allow=never"]
+
+
+def safe_git(argv):
+    """Insert GIT_SAFE_CONFIG after the git executable in an argv."""
+    argv = list(argv)
+    if argv and Path(argv[0]).name in {"git", "git.exe"}:
+        return [argv[0], *GIT_SAFE_CONFIG, *argv[1:]]
+    return argv
+
+
+def package_env():
+    """Environment for `python -m agentctl.*` workers: this checkout first on the import path."""
+    env = dict(os.environ, PYTHONUTF8="1")
+    package = str(Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = package + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
 def run_command(argv, cwd=None, timeout=15, check=False):
     from .processes import native_argv
+    argv = safe_git(argv)
     try:
         p = subprocess.run(native_argv(argv), cwd=cwd, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -319,10 +344,27 @@ class Store:
             raise UserError("No matching run. Use `agentctl start` first.")
         return json.loads(row[0])
 
-    def list(self, limit=20):
+    # Per-file snapshot maps make records large; listings that only display runs can omit them.
+    SNAPSHOT_FIELDS = ("before", "after")
+
+    def list(self, limit=20, summary=False):
+        query = "SELECT data FROM runs ORDER BY created DESC, rowid DESC LIMIT ?"
         with self.connect() as db:
-            rows = db.execute("SELECT data FROM runs ORDER BY created DESC, rowid DESC LIMIT ?", (limit,)).fetchall()
-        return [json.loads(row[0]) for row in rows]
+            if summary:
+                try:
+                    paths = ", ".join("'$." + name + "'" for name in self.SNAPSHOT_FIELDS)
+                    rows = db.execute(f"SELECT json_remove(data, {paths}) FROM runs ORDER BY created DESC, rowid DESC LIMIT ?",
+                                      (limit,)).fetchall()
+                    return [json.loads(row[0]) for row in rows]
+                except sqlite3.OperationalError:
+                    pass  # SQLite without JSON support: drop the fields after parsing.
+            rows = db.execute(query, (limit,)).fetchall()
+        records = [json.loads(row[0]) for row in rows]
+        if summary:
+            for record in records:
+                for name in self.SNAPSHOT_FIELDS:
+                    record.pop(name, None)
+        return records
 
 
 def safe_terminal(text):

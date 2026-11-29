@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-agents = ["claude-agent-sdk==0.2.187", "jsonschema>=4.20,<5"]
+agents = ["claude-agent-sdk==0.2.187", "jsonschema>=4.20,<5", "mcp>=2.3,<3"]
 
 [project.scripts]
 agentctl = "agentctl.cli:main"

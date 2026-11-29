@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="agentctl-token" content="__AGENTCTL_TOKEN__">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#10141b">
+  <meta name="theme-color" content="#0a0b0d">
   <title>Glass · Agent workspace</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
@@ -14,6 +14,8 @@
   <script defer src="/teams.js"></script>
 </head>
 <body>
+
+<div class="light-field" aria-hidden="true"><span></span><span></span><span></span></div>
 <header class="topbar">
   <a class="brand" href="/" aria-label="Glass home"><span class="brand-mark" id="glass-mascot" aria-hidden="true"></span>Glass</a>
   <button class="project-switch" id="project-info" title="Inspect workspace"><span id="project-name">Loading…</span></button>
@@ -32,7 +34,7 @@
 <div id="demo-banner" class="demo-banner" hidden>Demo workspace · synthetic activity, no models connected</div>
 <main class="content">
   <section id="setup-card" class="setup-card panel" hidden>
-    <div class="setup-illustration" aria-hidden="true">✦</div>
+    <div class="setup-illustration" id="setup-portrait" aria-hidden="true"></div>
     <div class="setup-copy">
       <p class="eyebrow">Workspace ready</p>
       <h1>Set up Glass for this folder</h1>
@@ -52,9 +54,9 @@
       </aside>
       <section class="detail">
         <div id="selection-empty" class="panel selection-empty">
-          <svg class="empty-graphic" viewBox="0 0 220 90" aria-hidden="true"><defs><marker id="empty-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs><rect x="4" y="30" width="54" height="30" rx="9"/><rect x="83" y="30" width="54" height="30" rx="9"/><rect x="162" y="8" width="54" height="30" rx="9"/><rect x="162" y="52" width="54" height="30" rx="9"/><path class="empty-edge" d="M58,45 L81,45" marker-end="url(#empty-arrow)"/><path class="empty-edge" d="M137,45 C150,45 148,23 160,23" marker-end="url(#empty-arrow)"/><path class="empty-edge" d="M137,45 C150,45 148,67 160,67" marker-end="url(#empty-arrow)"/></svg>
+          <div id="empty-portrait" class="empty-portrait" aria-hidden="true"></div>
           <h2>Your workspace is quiet</h2>
-          <p>Describe a task and Glass will prepare the right agent run for you.</p>
+          <p>Describe what you need in plain words. Glass prepares the right agent, and every agent is see-through: you can watch each step, message and result as it happens.</p>
           <button class="button primary" id="empty-launch">＋ New agent</button>
         </div>
         <div id="selection-detail" hidden>

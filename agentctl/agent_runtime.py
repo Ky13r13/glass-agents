@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import json
 import re
 from pathlib import Path
@@ -12,9 +11,11 @@ import time
 from .agent_config import covered, validate_value
 from .adapters import agent_identity
 from .common import UserError, is_link, lock, new_id, now, read_text, write_json, write_text
-from .project import allowed, changed_since, inventory, redact, snapshot
+from .processes import run_process_thread
+from .project import allowed, changed_since, in_scope, redact, scanned_paths, snapshot
 from .run_access import read_operator_scope, validate_agent_access
 from .skills import CATALOG, ECC, read_skill, read_skill_page
+from .tool_broker import CALL_CHAIN, ActionGuard
 
 
 class BudgetReached(UserError):
@@ -104,7 +105,7 @@ class AgentRuntime:
         self.callback, self.driver = emit, driver
         self.deadline = time.monotonic() + self.workflow["timeout_seconds"]
         self.event_guard = threading.RLock()
-        self.action_guard = asyncio.Lock()
+        self.action_guard = ActionGuard()
         self.operator_access = None
         self.active_specs = {}
         self.loop_folder = self.folder / "loop"
@@ -177,7 +178,7 @@ class AgentRuntime:
             raise UserError("Path escapes the project.")
         if writing:
             scopes = self.agent_spec(actor)["write_scope"]
-            if not any(fnmatch.fnmatch(rel.as_posix(), p) or rel.as_posix().startswith(p.rstrip("/") + "/") for p in scopes):
+            if not in_scope(rel.as_posix(), scopes):
                 raise UserError("Agent cannot write this path under its configured write scope.")
         return full
 
@@ -185,7 +186,7 @@ class AgentRuntime:
         changes = changed_since(before, after)
         paths = changes["added"] + changes["changed"] + changes["removed"]
         scopes = self.agent_spec(actor)["write_scope"] if actor in self.config["agents"] else []
-        bad = [p for p in paths if not any(fnmatch.fnmatch(p, s) or p.startswith(s.rstrip("/") + "/") for s in scopes)]
+        bad = [p for p in paths if not in_scope(p, scopes)]
         protected = changes.get("protected", [])
         if protected:
             # No write scope (not even "**") covers configuration that decides what later runs execute.
@@ -245,10 +246,10 @@ class AgentRuntime:
         try:
             if name == "list_files":
                 query = args.get("query", "").lower()
-                result = {"files": [f["path"] for f in inventory(self.root, self.cfg)["files"] if query in f["path"].lower()][:250]}
+                result = {"files": [f for f in scanned_paths(self.root, self.cfg) if query in f.lower()][:250]}
             elif name == "read_file":
                 path = self.path(args["path"])
-                if args["path"] not in {".agentctl/REPO_MAP.md", ".agentctl/HANDOFF.md"} and path.relative_to(self.root).as_posix() not in {f["path"] for f in inventory(self.root, self.cfg)["files"]}:
+                if args["path"] not in {".agentctl/REPO_MAP.md", ".agentctl/HANDOFF.md"} and path.relative_to(self.root).as_posix() not in set(scanned_paths(self.root, self.cfg)):
                     raise UserError("File is ignored, excluded, binary, or outside the scanner limits.")
                 if not path.is_file() or path.stat().st_size > self.cfg["max_file_bytes"]:
                     raise UserError("File is missing or exceeds the configured text-file limit.")
@@ -260,7 +261,7 @@ class AgentRuntime:
             elif name == "write_file":
                 if len(args["content"].encode()) > self.cfg["max_file_bytes"]:
                     raise UserError("File exceeds the configured text-file limit.")
-                async with self.action_guard:
+                async with self.action_guard.hold():
                     path = self.path(args["path"], actor, writing=True)
                     write_text(path, args["content"])
                 result = {"path": args["path"], "written": True}
@@ -306,7 +307,7 @@ class AgentRuntime:
             raise UserError("Project command is not assigned to this agent.")
         spec = self.config["tools"][name]
         validate_value(args, spec["input_schema"])
-        async with self.action_guard:
+        async with self.action_guard.hold():
             ident = new_id()
             folder = self.loop_folder / "tools" / ident
             folder.mkdir(parents=True, exist_ok=False)
@@ -321,7 +322,13 @@ class AgentRuntime:
                         if not isinstance(value, dict) or key not in value:
                             raise UserError("Missing command input: " + match.group(1))
                         value = value[key]
-                    return value if isinstance(value, str) else json.dumps(value, separators=(",", ":"), allow_nan=False)
+                    value = value if isinstance(value, str) else json.dumps(value, separators=(",", ":"), allow_nan=False)
+                    # A model-chosen value starting with "-" can be read as an option by the
+                    # command (pytest -p plugin, git --upload-pack=...). Opt in per tool.
+                    if value.startswith("-") and not spec.get("allow_option_like_inputs"):
+                        raise UserError(f"Input {match.group(1)} for project command {name} cannot start with '-'. "
+                                        "Set allow_option_like_inputs on the tool if that is intended.")
+                    return value
                 return text.replace("{project_root}", str(self.root)).replace("{output_dir}", str(folder))
             argv = [argument(s) for s in spec["argv"]]
             cwd = self.root / spec["cwd"]
@@ -331,12 +338,12 @@ class AgentRuntime:
             self.emit("project_tool.started", actor, call_id=ident, tool=name, argv=argv, cwd=str(cwd))
             from .runner import stream_process
             timeout = max(0.05, min(spec["timeout_seconds"], self.deadline - time.monotonic()))
-            def run():
-                return stream_process(argv, cwd, folder / "input.json", folder, timeout, lambda line: None, self.stop,
+            def run(stop):
+                return stream_process(argv, cwd, folder / "input.json", folder, timeout, lambda line: None, stop,
                                       on_start=lambda pid: self.emit("project_tool.process", actor, call_id=ident, pid=pid))
             rc = None
             try:
-                rc = await asyncio.to_thread(run)
+                rc = await run_process_thread(run, self.stop)
                 raw = read_text(folder / "events.jsonl")
                 result = json.loads(raw) if spec["format"] == "json" else raw[:24000]
                 if spec["format"] == "json":
@@ -347,8 +354,9 @@ class AgentRuntime:
                 status, error = ("passed" if rc == 0 else "failed"), None
             except Exception as exc:
                 result, status, error = None, "failed", str(exc)
-            after = snapshot(self.root, self.cfg)
-            self.audit(actor, before, after)
+            finally:
+                after = snapshot(self.root, self.cfg)
+                self.audit(actor, before, after)
             evidence = {"call_id": ident, "tool": name, "actor": actor, "status": status,
                         "exit_code": rc, "result": clean(result), "error": error,
                         "fingerprint": after["fingerprint"], "source_changed_during_check": before["fingerprint"] != after["fingerprint"],
@@ -385,6 +393,8 @@ class AgentRuntime:
             raise UserError("The delegated agent's write scope exceeds the caller's scope.")
         self.state["agent_calls"] += 1
         call_id = new_id()
+        # Lets work done on this invocation's behalf enter the action guard it may hold.
+        chain_token = CALL_CHAIN.set(CALL_CHAIN.get() + (call_id,))
         info = {"call_id": call_id, "name": actor, **agent_identity(self.root, self.cfg, agent),
                 "status": "running", "started": now(), "parent": stack[-1] if stack else None,
                 "task": task[:1200], "write_scope": agent["write_scope"]}
@@ -438,26 +448,40 @@ class AgentRuntime:
             self.save()
             raise
         finally:
+            CALL_CHAIN.reset(chain_token)
             if self.operator_access:
                 self.active_specs.pop(actor, None)
+
+    async def prerequisite_findings(self):
+        roles = self.workflow.get("prerequisites", [])
+        findings = []
+        for actor in roles:
+            result = await self.call_agent(actor, "Investigate the operator's goal and return findings for the lead agent.")
+            limit = 8000 // len(roles)
+            finding = json.dumps(clean(result), ensure_ascii=False)
+            findings.append(f"{actor}: " + (finding if len(finding) <= limit else finding[:limit] + " [truncated]"))
+        return "\n\nPrerequisite findings:\n" + "\n".join(findings) if findings else ""
 
     async def run(self):
         feedback = "Initial iteration. Inspect the project and complete the operator's goal."
         outcome, error = "limit_reached", None
         self.emit("loop.started", workflow=self.workflow_name, goal=self.goal, agents=list(self.config["agents"]))
         try:
+            prerequisites = await self.prerequisite_findings()
             for iteration in range(1, self.workflow["max_iterations"] + 1):
                 self.budget()
                 self.state["iteration"] = iteration
                 self.emit("iteration.started", iteration=iteration, feedback=feedback)
                 worker = self.workflow["worker"]
-                result = await self.call_agent(worker, feedback)
+                result = await self.call_agent(worker, feedback + prerequisites)
                 self.budget()
                 checks = []
                 for tool in self.workflow["required_checks"]:
                     checks.append(await self.project_tool("controller", tool, {}))
                 payload = {"iteration": iteration, "worker_result": result, "checks": checks,
                            "recent_tool_evidence": list(self.state["tool_results"].values())[-10:]}
+                if prerequisites:
+                    payload["prerequisite_findings"] = prerequisites.strip()
                 review = await self.call_agent(self.workflow["reviewer"], json.dumps(clean(payload))[:23000], reviewer=True)
                 self.budget()
                 current = snapshot(self.root, self.cfg)["fingerprint"]
@@ -491,14 +515,15 @@ class AgentRuntime:
         return self.finish(outcome, error)
 
     async def run_single(self):
-        """One named agent, one task, then any required checks. No reviewer, no revision."""
+        """Run any prerequisites, the named lead, and the required checks once."""
         outcome, error = "failed", None
         agent = self.workflow["agent"]
         self.emit("loop.started", workflow=self.workflow_name, goal=self.goal, agents=[agent])
         try:
             self.budget()
+            prerequisites = await self.prerequisite_findings()
             self.state["iteration"] = 1
-            result = await self.call_agent(agent, "Complete the operator's goal within your configured scope and report what you actually did.")
+            result = await self.call_agent(agent, "Complete the operator's goal within your configured scope and report what you actually did." + prerequisites)
             checks = [await self.project_tool("controller", tool, {}) for tool in self.workflow["required_checks"]]
             current = snapshot(self.root, self.cfg)["fingerprint"]
             checks_pass = all(c["status"] == "passed" and c["fingerprint"] == current and not c["source_changed_during_check"] for c in checks)

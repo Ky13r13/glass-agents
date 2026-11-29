@@ -3,18 +3,15 @@ from __future__ import annotations
 
 import copy
 import importlib.util
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 import json
-import os
 from pathlib import Path
 import secrets
 import shutil
 import sys
 import tempfile
 import threading
-import time
 from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
@@ -30,7 +27,7 @@ from .processes import native_argv, split_command
 from .runner import execute_run, prepare_run, verify
 from .run_access import validate_agent_access, write_scopes
 from .team_draft import draft_team
-from .workflows import catalog, compile_workflow
+from .workflows import catalog, prepare_template, template_config
 
 ACTIVE = {"preparing", "running", "stopping"}
 TERMINAL = {"completed", "failed", "cancelled", "blocked", "scope_violation", "interrupted"}
@@ -129,14 +126,19 @@ class Dashboard:
         if backend == "opencode" and permission != "workspace-write":
             raise UserError("OpenCode is CLI-managed and runs exclusively. Choose CLI-managed in the task form.")
         agent_workflow = spec.get("agent_workflow") or "default"
+        template = spec.get("template")
         if backend == "claude-sdk":
             if permission != "workspace-write":
                 raise UserError("Managed feedback workflows use exclusive scheduling; configure individual agent scopes in agents.json.")
-            from .agent_config import load_agents
-            definitions, _ = load_agents(self.root)
-            if agent_workflow not in definitions["workflows"]:
-                raise UserError("Unknown managed feedback workflow.")
-            if not self.demo:
+            if template:
+                definitions = template_config(template, spec.get("template_backend", "codex"))
+                agent_workflow = template
+            else:
+                from .agent_config import load_agents
+                definitions, _ = load_agents(self.root)
+                if agent_workflow not in definitions["workflows"]:
+                    raise UserError("Unknown managed feedback workflow.")
+            if not template and not self.demo:
                 from .trust import require_trust
                 require_trust(self.root, definitions)
         if backend in {"local", "codex-local"} and permission != "read-only":
@@ -167,6 +169,7 @@ class Dashboard:
                    "permission": permission, "model": model, "includes": includes,
                    "depends_on": depends, "parent": spec.get("parent"), "run_id": None, "write_scope": scope,
                    "agent_workflow": agent_workflow if backend == "claude-sdk" else None,
+                   "template": template, "template_backend": spec.get("template_backend", "codex") if template else None,
                    "status": "queued", "connection": connection_info(self.root, backend, model, self.config())}
             if team_revision is not None:
                 job["team_revision"] = team_revision
@@ -181,34 +184,13 @@ class Dashboard:
             return copy.deepcopy(job)
 
     def launch_workflow(self, spec):
-        if spec.get("backend") == "claude-sdk":
-            raise UserError("Select a Managed feedback workflow for the Claude SDK runtime.")
         name = spec.get("workflow")
         if name not in {x["name"] for x in catalog()}:
             raise UserError("Unknown workflow.")
-        goal = bounded_text(spec.get("goal"), "Task")
-        # Built-in, validated templates retain their original scopes and dependencies.
-        plan = compile_workflow(name, goal, includes=spec.get("includes", []))
-        mapping, created = {}, []
-        with self.guard:
-            try:
-                for job in plan["jobs"]:
-                    backend = spec.get("backend", "codex")
-                    if backend in {"local", "codex-local"} and job["permission"] == "workspace-write":
-                        raise UserError("This workflow needs a writing backend. Choose Codex or OpenCode.")
-                    rec = self.enqueue(dict(job, backend=backend, model=spec.get("model"),
-                                            name=job["id"], permission="workspace-write" if backend == "opencode" else job["permission"],
-                                            depends_on=[mapping[d] for d in job.get("depends_on", [])]))
-                    mapping[job["id"]] = rec["id"]
-                    created.append(rec)
-                    self.find(rec["id"])["write_scope"] = job.get("write_scope")
-                self.persist()
-            except Exception:
-                # The scheduler cannot observe a partial template while this lock is held.
-                self.jobs = [j for j in self.jobs if j["id"] not in {r["id"] for r in created}]
-                self.persist()
-                raise
-        return created
+        # A built-in template runs as one managed job; its roles coordinate through the controller.
+        return self.enqueue({"name": name, "goal": spec.get("goal"), "backend": "claude-sdk", "permission": "workspace-write",
+                             "template": name, "template_backend": spec.get("backend", "codex"),
+                             "model": spec.get("model"), "includes": spec.get("includes", [])})
 
     def find(self, ident):
         for job in self.jobs:
@@ -240,7 +222,8 @@ class Dashboard:
                                  "backend": spec.get("backend", old["backend"]),
                                  "permission": old["permission"], "model": spec.get("model", old["model"]),
                                  "includes": old["includes"], "write_scope": old.get("write_scope"), "parent": ident,
-                                 "agent_workflow": old.get("agent_workflow")})
+                                 "agent_workflow": old.get("agent_workflow"), "template": old.get("template"),
+                                 "template_backend": old.get("template_backend")})
 
     def schedule(self):
         while not self.closed.is_set():
@@ -310,7 +293,10 @@ class Dashboard:
                         dependencies.append(f"{dep['name']}: {prior.get('answer_excerpt', '')[:1800]}\nArtifacts: {prior['folder']}")
             if stop.is_set():
                 raise UserError("Run cancelled before context preparation.")
-            if job["backend"] == "claude-sdk":
+            if job.get("template"):
+                rec = prepare_template(self.root, cfg, job["template"], job["goal"], job["template_backend"], model=job["model"],
+                                       includes=job["includes"], carry=carry, extra="\n\n".join(dependencies), parent=parent_run)
+            elif job["backend"] == "claude-sdk":
                 from .agent_config import prepare_feedback
                 if "team_revision" in job and job["team_revision"] != read_team_config(self.root)[1]:
                     raise UserError("Agent definitions changed after this team was queued. Launch it again from Teams.")
@@ -389,7 +375,7 @@ class Dashboard:
             jobs = copy.deepcopy(self.jobs)
             settings = dict(self.settings)
             verifying = self.verifying
-        records = {r["id"]: r for r in Store(self.root).list(200)}
+        records = {r["id"]: r for r in Store(self.root).list(200, summary=True)}
         linked = {j.get("run_id") for j in jobs}
         for rec in reversed(list(records.values())):
             if rec["id"] not in linked and rec.get("agent_workflow") and rec["status"] != "prepared":
@@ -513,11 +499,12 @@ class Dashboard:
                     validate_agent_access(config, workflow, actor, scopes)
                     access["scopes"][actor] = scopes
                     return {"message": "Write access updated for the agent’s next invocation."}
-                reviewer = config["workflows"][workflow].get("reviewer")
+                spec = config["workflows"][workflow]
+                read_only = {spec.get("reviewer"), *spec.get("prerequisites", [])}
                 return {"kind": "managed", "agents": [
                     {"name": name, "scope": access["scopes"].get(name, agent["write_scope"])}
                     for name, agent in config["agents"].items()
-                    if agent["backend"] in {"codex", "claude-sdk"} and name != reviewer]}
+                    if agent["backend"] in {"codex", "claude-sdk"} and name not in read_only]}
             if job["backend"] != "codex":
                 raise UserError("Write access changes are available for Codex runs and active managed feedback or single-agent runs.")
             if update is None:
@@ -680,14 +667,60 @@ class Dashboard:
                 self.instance_lease = None
 
 
+LOGIN_PAGE = b"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Glass</title>
+<meta name="color-scheme" content="dark"><link rel="stylesheet" href="/style.css"></head><body class="login-page">
+<h1>Open Glass from your terminal</h1><p>%s</p></body></html>"""
+
+
 class DashboardServer(ThreadingHTTPServer):
+    """Loopback HTTP server. Access needs a session cookie obtained from a single-use link.
+
+    Any local user or process can connect to a loopback port, so the page itself must not
+    hand out credentials. The terminal that started the dashboard receives a launch link;
+    opening it exchanges the link for an HttpOnly, SameSite=Strict session cookie and
+    rotates the link. API calls additionally require the per-server header token, which
+    is only written into pages served to a browser holding a valid session.
+    """
     daemon_threads = True
 
-    def __init__(self, address, dashboard):
+    def __init__(self, address, dashboard, announce=None):
         self.dashboard = dashboard
         self.token = secrets.token_urlsafe(32)
+        self.sessions = set()
+        self.session_guard = threading.Lock()
+        self.launch_token = secrets.token_urlsafe(32)
+        self.announce = announce
         super().__init__(address, Handler)
         self.dashboard.access_port = self.server_port
+        self.cookie_name = f"glass_session_{self.server_port}"
+
+    def launch_url(self):
+        return f"http://127.0.0.1:{self.server_port}/?token={self.launch_token}"
+
+    def redeem(self, supplied):
+        """Exchange a launch token for a new session ID, or return None."""
+        with self.session_guard:
+            if not supplied or not secrets.compare_digest(supplied.encode(), self.launch_token.encode()):
+                return None
+            session = secrets.token_urlsafe(32)
+            self.sessions.add(session)
+            self.launch_token = secrets.token_urlsafe(32)
+            url = self.launch_url()
+        if self.announce:
+            self.announce(f"Browser signed in. To open Glass in another browser, use this single-use link: {url}")
+        return session
+
+    def valid_session(self, cookie_header):
+        from http.cookies import CookieError, SimpleCookie
+        try:
+            jar = SimpleCookie(cookie_header or "")
+        except CookieError:
+            return False
+        morsel = jar.get(self.cookie_name)
+        if not morsel:
+            return False
+        with self.session_guard:
+            return any(secrets.compare_digest(morsel.value.encode(), s.encode()) for s in self.sessions)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -696,10 +729,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, body, status=200, content_type="application/json; charset=utf-8"):
+    def send(self, body, status=200, content_type="application/json; charset=utf-8", headers=None):
         if not isinstance(body, bytes):
             body = (json.dumps(body) if content_type.startswith("application/json") else body).encode()
         self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -736,6 +771,25 @@ class Handler(BaseHTTPRequestHandler):
                  "/teams.js": ("teams.js", "text/javascript"),
                  "/portraits.js": ("portraits.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
                  "/flux.webp": ("flux.webp", "image/webp"), "/droplets.webp": ("droplets.webp", "image/webp")}
+        signed_in = self.server.valid_session(self.headers.get("Cookie"))
+        if not post and url.path == "/":
+            launch = parse_qs(url.query).get("token", [""])[0]
+            if launch:
+                session = self.server.redeem(launch)
+                if not session:
+                    self.send(LOGIN_PAGE % b"This link was already used or is not valid. Use the newest link printed in the "
+                              b"terminal where you started <code>agentctl dashboard</code>.", 403, "text/html; charset=utf-8")
+                    return
+                # Redirect so the single-use token leaves the address bar and history.
+                self.send(b"", 303, "text/plain; charset=utf-8", headers={
+                    "Location": "/",
+                    "Set-Cookie": f"{self.server.cookie_name}={session}; HttpOnly; SameSite=Strict; Path=/"})
+                return
+            if not signed_in:
+                self.send(LOGIN_PAGE % b"For your security, Glass only opens from the single-use link printed in the terminal "
+                          b"where you started <code>agentctl dashboard</code>. Open that link in this browser.",
+                          401, "text/html; charset=utf-8")
+                return
         if not post and url.path in names:
             name, mime = names[url.path]
             content = files("agentctl").joinpath("web", name).read_bytes()
@@ -743,8 +797,8 @@ class Handler(BaseHTTPRequestHandler):
                 content = content.replace(b"__AGENTCTL_TOKEN__", self.server.token.encode())
             self.send(content, content_type=mime if mime.startswith("image/") else mime + "; charset=utf-8")
             return
-        if not secrets.compare_digest(self.headers.get("X-Agentctl-Token", ""), self.server.token):
-            self.send({"error": "Dashboard session expired. Reload the page."}, 403)
+        if not signed_in or not secrets.compare_digest(self.headers.get("X-Agentctl-Token", ""), self.server.token):
+            self.send({"error": "Dashboard session expired. Open the newest link printed in the terminal."}, 403)
             return
         dashboard = self.server.dashboard
         query = parse_qs(url.query)
@@ -824,9 +878,11 @@ def serve_dashboard(root, port=8765, open_browser=True, demo=False):
     dashboard = Dashboard(root, cfg, demo=demo)
     server = None
     try:
-        server = DashboardServer(("127.0.0.1", port), dashboard)
-        url = f"http://127.0.0.1:{server.server_port}"
-        print(f"agentctl {__version__} dashboard: {url}\nProject: {root}\nPress Ctrl+C to stop the dashboard and its managed jobs.", flush=True)
+        server = DashboardServer(("127.0.0.1", port), dashboard, announce=lambda text: print(text, flush=True))
+        url = server.launch_url()
+        print(f"agentctl {__version__} dashboard: http://127.0.0.1:{server.server_port}\n"
+              f"Open (single-use link): {url}\nProject: {root}\n"
+              "Press Ctrl+C to stop the dashboard and its managed jobs.", flush=True)
         if demo:
             dashboard.enqueue({"name": "Strategy researcher", "goal": "DEMO: inspect the strategy interface and propose an experiment contract.", "permission": "read-only", "model": "synthetic-fixture"})
             dashboard.enqueue({"name": "Validation reviewer", "goal": "DEMO: inspect the evaluation protocol and report leakage risks.", "permission": "read-only", "model": "synthetic-fixture"})

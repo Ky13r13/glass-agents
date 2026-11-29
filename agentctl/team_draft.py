@@ -2,14 +2,13 @@
 import contextlib
 from importlib.resources import files
 import json
-import os
 from pathlib import Path
 import re
 import sys
 from tempfile import TemporaryDirectory
 
 from .agent_config import LIMITS, MAX_MANAGED_AGENTS, covered, schema_dependencies, validate_config, validate_value
-from .common import UserError, local_lock, write_json, write_text
+from .common import package_env, UserError, local_lock, write_json, write_text
 from .project import redact
 from .runner import codex_command, stream_process
 from .skills import draft_catalog
@@ -133,9 +132,7 @@ def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", mod
             write_json(contract, {"provider": provider, "prompt": prompt, "schema": schema, "config": cfg,
                                   "model": model, "output": str(output), "claude_cli_path": cfg.get("claude_cli_path")})
             argv = [sys.executable, "-m", "agentctl.draft_worker"]
-            env = dict(os.environ, PYTHONUTF8="1")
-            package_path = str(Path(__file__).parent.parent)
-            env["PYTHONPATH"] = package_path + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            env = package_env()
 
         def observe(line):
             if progress and line.strip():
