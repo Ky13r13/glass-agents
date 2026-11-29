@@ -95,6 +95,12 @@ class WorkflowCatalogTests(BaseWorkspace):
         self.assertEqual(record["agents_config_source"], record["folder"] + "/agents-config.json")
         self.assertFalse((self.root / ".agentctl/agents.json").exists())
 
+    def test_read_only_review_templates_carry_the_maintainability_checklist(self):
+        for name in ("code-review", "release-check"):
+            config = template_config(name)
+            lead = config["workflows"][name]["agent"]
+            self.assertIn("Maintainability review for changed code and tests", config["agents"][lead]["instructions"])
+
     def test_template_passes_prerequisite_findings_to_worker_and_reviewer(self):
         config = template_config("bugfix")
         calls = []

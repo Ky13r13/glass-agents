@@ -27,8 +27,9 @@ prompt = sys.stdin.read()
 print(json.dumps({"type": "thread.started"}), flush=True)
 if 'cancel-this-draft' in prompt:
     time.sleep(30)
-result = dict(summary="Portable fixture", lead="builder", reviewer="", agents=[
-    dict(name="builder", backend="codex", instructions="Build the fixture.", write_scope=["**"], peers=[], skills=["ponytail"])])
+result = dict(summary="Portable fixture", lead="builder", reviewer="review", agents=[
+    dict(name="builder", backend="codex", instructions="Build the fixture.", write_scope=["**"], peers=[], skills=["ponytail"]),
+    dict(name="review", backend="codex", instructions="Review the scaffold.", write_scope=[], peers=[], skills=[])])
 Path(sys.argv[1]).write_text(json.dumps(result), encoding="utf-8")
 """
 
@@ -140,6 +141,7 @@ class PortableRuntime(unittest.TestCase):
             self.assertEqual(result["status"], "completed", result)
             self.assertEqual(result["stage"], "validating")
             self.assertEqual(result["result"]["workflow"]["lead"], "builder")
+            self.assertEqual(result["result"]["workflow"]["reviewer"], "review")
 
     def test_claude_can_draft_without_codex_or_project_tools(self):
         project = self.root / "project"
@@ -162,8 +164,9 @@ class ClaudeAgentOptions:
 
 class ResultMessage:
     subtype = "success"
-    structured_output = dict(summary="Claude fixture", lead="builder", reviewer="", agents=[
-        dict(name="builder", backend="claude-sdk", instructions="Build the fixture.", write_scope=["**"], peers=[], skills=["ponytail"])])
+    structured_output = dict(summary="Claude fixture", lead="builder", reviewer="review", agents=[
+        dict(name="builder", backend="claude-sdk", instructions="Build the fixture.", write_scope=["**"], peers=[], skills=["ponytail"]),
+        dict(name="review", backend="claude-sdk", instructions="Review the scaffold.", write_scope=[], peers=[], skills=[])])
 
 class ClaudeSDKClient:
     def __init__(self, options): self.options = options

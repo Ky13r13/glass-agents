@@ -2,6 +2,8 @@
 
 These built-in workflows use the managed agent controller. The controller runs the read-only prerequisites in order, then passes their findings to the lead. A failed prerequisite stops the workflow. Writing workflows also run a separate reviewer after the lead.
 
+The code and release reviews check the normal entry point, unnecessary layers, and whether changed tests are discovered and catch distinct regressions. Review findings include the smallest fix and a way to check it.
+
 ```bash
 agentctl workflow list
 agentctl workflow run bugfix --goal "Fix CSV quoting; preserve existing output columns" --dry-run

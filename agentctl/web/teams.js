@@ -15,6 +15,7 @@
   const draftModel = $('team-draft-model');
   const draftModels = new Map();
   let otherAgents = [], selectedWorkflow = '';
+  let reserveAgents = new Set();
   let watchingDraft = null;
   draftModel.addEventListener('input', () => draftModels.set(draftProvider.value, draftModel.value));
   draftProvider.addEventListener('change', () => {
@@ -133,6 +134,22 @@
     options(lead, [['', 'Choose lead'], ...roster.map(agent => [agent.name, agent.name])], leadName);
     const eligible = roster.filter(agent => agent.name !== lead.value && !agent.write_scope.length);
     options(reviewer, [['', 'No reviewer'], ...eligible.map(agent => [agent.name, agent.name])], reviewerName);
+    const prerequisites = saved.workflows[workflow.value]?.prerequisites || [];
+    const reserves = roster.filter(({name}) => name !== lead.value && name !== reviewer.value && !prerequisites.includes(name));
+    reserveAgents = new Set(reserves.map(agent => agent.name).filter(name => reserveAgents.has(name)));
+    $('team-reserve-options').hidden = !lead.value || !reserves.length;
+    $('team-reserves').replaceChildren(...reserves.map(({name}) => {
+      const label = node('label'), checkbox = node('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = reserveAgents.has(name);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) reserveAgents.add(name);
+        else reserveAgents.delete(name);
+        changed();
+      });
+      label.append(checkbox, document.createTextNode(name));
+      return label;
+    }));
   }
 
   function chooseWorkflow() {
@@ -168,6 +185,7 @@
     selectedWorkflow = workflow.value;
     if (state?.root && selectedWorkflow) localStorage.setItem('glass.workflow.' + state.root, selectedWorkflow);
     const spec = saved.workflows[selectedWorkflow];
+    reserveAgents = new Set(spec?.reserve_agents);
     otherAgents = spec ? saved.agents.filter(agent => !spec.members.includes(agent.name)) : [];
     roster = structuredClone(saved.agents.filter(agent => !otherAgents.includes(agent)));
     active = roster.find(agent => agent.name === (spec?.worker || spec?.agent)) || roster[0];
@@ -249,6 +267,7 @@
     const renamed = value => value === previous ? name : value;
     active.name = name;
     for (const agent of roster) agent.peers = agent.peers.map(renamed);
+    reserveAgents = new Set([...reserveAgents].map(renamed));
     changed();
     renderRoster();
     renderRoles(renamed(lead.value), renamed(reviewer.value));
@@ -273,7 +292,7 @@
     showTeam(saved, workflow.value);
   });
   lead.addEventListener('change', () => { renderRoles(); changed(); });
-  reviewer.addEventListener('change', changed);
+  reviewer.addEventListener('change', () => { renderRoles(); changed(); });
   $('team-workflow-name').addEventListener('input', changed);
 
   function showDraftProgress(draft) {
@@ -302,6 +321,7 @@
     if (saved.agents.length + result.agents.length > saved.max_agents) throw new Error('The draft would exceed the roster limit.');
     otherAgents = saved.agents;
     roster = result.agents;
+    reserveAgents = new Set();
     active = roster.find(agent => agent.name === result.workflow.lead);
     workflow.value = '';
     selectedWorkflow = '';
@@ -409,7 +429,7 @@
     controls();
     try {
       const result = await api('/api/team', {revision: saved.revision, agents: [...otherAgents, ...roster],
-        workflow: {name, lead: lead.value, reviewer: reviewer.value}});
+        workflow: {name, lead: lead.value, reviewer: reviewer.value, reserve_agents: [...reserveAgents]}});
       showTeam(result, name);
       toast('Team saved.');
       refresh();

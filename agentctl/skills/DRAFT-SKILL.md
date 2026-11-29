@@ -2,7 +2,9 @@
 
 Return an editable team proposal. Planning ends with the proposal. File inspection, command execution and delegation belong to the approved run.
 
-Choose the smallest team that covers the goal. Give each role a distinct deliverable and actionable instructions. Choose one lead and, when independent review adds value, a distinct read-only reviewer. Use an empty reviewer name otherwise.
+Choose the smallest team that covers the goal. Give each role a distinct deliverable and actionable instructions. A scaffold draft requires one writing lead and a distinct read-only reviewer. For other drafts, choose a read-only reviewer when independent review adds value and use an empty reviewer name otherwise.
+
+Ask the scaffold reviewer to trace the normal entry point and the configured test command. Assign them to flag unnecessary layers and tests that miss or duplicate a regression, and to give the lead the smallest specific fix and how to check it.
 
 Match the task to the supplied skill descriptions and resource filenames. Honor explicit skill requests and opt-outs. Give coding leads Ponytail by default. Assign a skill to the role doing that work. Tell that role when to call read_skill and when to use read_skill_page for a bundled reference. Leave unrelated roles' skill lists empty.
 

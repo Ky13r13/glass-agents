@@ -195,11 +195,14 @@ class DashboardWorkspace(BaseWorkspace):
         roster[0]["peers"].append("peer-2")
         roster[0].update(backend="codex", model="gpt-fixture")
         body = {"revision": original["revision"], "agents": roster,
-                "workflow": {"name": "mixed", "lead": "worker", "reviewer": "reviewer"}}
+                "workflow": {"name": "mixed", "lead": "worker", "reviewer": "reviewer", "reserve_agents": ["peer-3"]}}
         saved = manager.save_team(body)
         self.assertEqual(len(saved["agents"]), 20)
         self.assertIn("default", saved["workflows"])
         self.assertIn("peer-2", saved["agents"][0]["peers"])
+        self.assertEqual(saved["workflows"]["mixed"]["reserve_agents"], ["peer-3"])
+        self.assertIn("peer-3", saved["workflows"]["mixed"]["members"])
+        self.assertNotIn("peer-3", saved["workflows"]["default"]["members"])
         with self.assertRaisesRegex(UserError, "changed"):
             manager.save_team(body)
         with manager.guard:
@@ -215,12 +218,13 @@ class DashboardWorkspace(BaseWorkspace):
         config = starter_config()
         config["agents"]["builder"] = dict(config["agents"]["worker"], peers=["analyst"])
         config["agents"]["analyst"] = dict(config["agents"]["advisor"], peers=[])
-        config["workflows"]["project-team"] = {"type": "single", "agent": "builder"}
+        config["agents"]["tester"] = dict(config["agents"]["advisor"], peers=[])
+        config["workflows"]["project-team"] = {"type": "single", "agent": "builder", "reserve_agents": ["tester"]}
         write_json(self.root / ".agentctl/agents.json", config)
         team = team_state(self.root)
-        self.assertEqual(team["workflows"]["project-team"]["members"], ["builder", "analyst"])
+        self.assertEqual(team["workflows"]["project-team"]["members"], ["builder", "analyst", "tester"])
         record = prepare_feedback(self.root, self.cfg, "Inspect", "project-team")
-        self.assertEqual(record["agent_names"], ["builder", "analyst"])
+        self.assertEqual(record["agent_names"], ["builder", "analyst", "tester"])
         self.assertEqual(record["lead"]["name"], "builder")
         self.assertIn("worker", team_state(self.root)["workflows"]["default"]["members"])
 
@@ -240,7 +244,7 @@ roles = [dict(name=f"role-{i}", backend="local", instructions=f"Analyze inventor
 lead = dict(name="lead", backend="codex", instructions="Build the project using delegated input.",
             write_scope=["**"], peers=[role["name"] for role in roles], skills=["ponytail"])
 Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
-    dict(lead="lead", reviewer="", summary="Fixture-generated proposal.", agents=[lead, *roles])))
+    dict(lead="lead", reviewer="role-0", summary="Fixture-generated proposal.", agents=[lead, *roles])))
 """)
         planner.chmod(0o755)
         manager = self.manager()
@@ -257,7 +261,16 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         self.assertEqual(definitions["agents"]["lead"]["skills"], ["ponytail"])
         self.assertEqual(team_state(self.root)["agents"][0]["skills"], ["ponytail"])
         workflow = definitions["workflows"][draft["workflow"]["name"]]
+        self.assertEqual(workflow["reviewer"], "role-0")
         self.assertGreaterEqual(workflow["max_agent_calls"], 200)
+
+    def test_scaffold_draft_requires_a_reviewer(self):
+        from agentctl.team_draft import normalize_draft
+        proposal = {"summary": "One developer role", "lead": "lead", "reviewer": "", "agents": [
+            {"name": "lead", "backend": "codex", "instructions": "Create the app.", "write_scope": ["**"],
+             "peers": [], "skills": []}]}
+        with self.assertRaisesRegex(UserError, "scaffold draft needs a distinct, read-only reviewer"):
+            normalize_draft(proposal, {"agents": {}, "tools": {}, "workflows": {}}, ["codex"], 5, "scaffold")
 
     def test_external_operation_lock_holds_queue_and_queued_tasks_can_cancel(self):
         manager = self.manager()

@@ -26,6 +26,8 @@ The dashboard runs at **http://127.0.0.1:8765**. Glass prints a **single-use lin
 
 In **Teams**, describe a project, choose **Draft with** (Codex, Claude Code, or Ollama), and click **Draft team**. Use **Load models** to choose a model by name. The planner uses bundled drafting guidance, matching skills and configured project tools to propose assignments for each delegate. Choose the runtimes the planner is allowed to put on the team separately. Glass shows the drafting stage, elapsed time, and the last provider activity. Choose **Start a new project** to include scaffolding in the approved run. Review the draft, save it, then click **Launch team**. Follow exchanges in the communication map and open **Results** for the output.
 
+Scaffold drafts include a read-only reviewer. The review follows the normal entry point, looks for unnecessary indirection, and checks that changed tests are discovered and protect real behavior. The reviewer can request a concrete simplification even when the configured checks pass.
+
 Use **Draft model** for the planner, or set **Model** on each agent or in **New agent**. Select a model listed by the provider or keep the default. Use **Write access** on a run to adjust a managed agent’s next invocation or to restart a standalone Codex task with a new sandbox.
 
 ### Native Windows
@@ -57,6 +59,8 @@ Configure provider authentication in the environment before running real SDK age
 To give your lead Ponytail, add `"skills": ["ponytail"]` to its declaration in `.agentctl/agents.json`, or select **Teams → Agent settings → Skills → ponytail**. You can also ask the drafter to “give the lead Ponytail” and review its selections before saving. Agents call `read_skill` on matching tasks. This works with Claude, GPT through Codex, and local Ollama roles. Use `/ponytail lite`, `/ponytail ultra`, or `/ponytail off` in the task to guide the agent. Full is the default.
 
 The controller runs **worker → command checks → reviewer → revision**, until accepted, rejected or bounded. Failed required checks cannot be overridden by a favorable reviewer response. The default skeleton has no command gates, so its initial acceptance is advisory review.
+
+Leads record whether to keep, delegate, or split the work, along with a reason and a route. An automatic delegate or split dispatches one focused assignment of at most 1,200 characters. A review route leaves the decision with the lead. In **Teams → Workflow → On-demand specialists**, select additional roles the lead can bring in mid-run within the workflow's existing budget.
 
 Talk to one agent directly, within limits you set:
 

@@ -169,6 +169,11 @@
           <label class="field">Reviewer <span class="optional">optional</span><select id="team-reviewer"></select></label>
         </div>
         <p class="muted">The lead starts the task and can call its peers. A reviewer must be read-only.</p>
+        <details class="role-resources" id="team-reserve-options" hidden>
+          <summary>On-demand specialists</summary>
+          <p class="muted">Choose agents the lead can bring in when it splits up a larger task.</p>
+          <div id="team-reserves" class="team-peers"></div>
+        </details>
         <button class="button secondary" id="team-save">Save team</button>
         <button type="button" class="button primary" id="team-run" disabled>Launch team</button>
       </section>

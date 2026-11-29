@@ -31,7 +31,9 @@ def team_state(root):
         "available_tools": {name: spec["description"] for name, spec in config["tools"].items()},
         "agents": [{"name": name, "skills": agent["skills"], "project_tools": agent["project_tools"], **{field: agent.get(field) for field in EDITABLE}}
                    for name, agent in config["agents"].items()],
-        "workflows": {name: {"members": workflow_members(config, name), **{key: spec[key] for key in ("type", "agent", "worker", "reviewer") if key in spec}}
+        "workflows": {name: {"members": workflow_members(config, name),
+                             **{key: spec[key] for key in ("type", "agent", "worker", "reviewer", "prerequisites", "reserve_agents")
+                                if key in spec}}
                       for name, spec in config["workflows"].items()},
     }
 
@@ -60,6 +62,8 @@ def save_team(root, body):
     config["agents"] = agents
     workflow_definition = {key: value for key, value in previous.items()
                            if key not in {"type", "agent", "worker", "reviewer"}}
+    if "reserve_agents" in workflow:
+        workflow_definition["reserve_agents"] = workflow["reserve_agents"]
     if workflow.get("reviewer"):
         workflow_definition.update(type="feedback", worker=workflow.get("lead"), reviewer=workflow["reviewer"])
     else:
@@ -67,14 +71,7 @@ def save_team(root, body):
     config["workflows"][name] = workflow_definition
     validated = validate_config(config)
     if not previous:
-        pending = [workflow["lead"]] + ([workflow["reviewer"]] if workflow.get("reviewer") else [])
-        reachable = set()
-        while pending:
-            agent = pending.pop()
-            if agent not in reachable:
-                reachable.add(agent)
-                pending.extend(validated["agents"][agent]["peers"])
-        count = len(reachable)
+        count = len(workflow_members(validated, name))
         if count > 12:
             validated["workflows"][name].update(max_agent_calls=3 * count, max_tool_calls=4 * count,
                                                 max_turns_per_agent=2 * count, timeout_seconds=120 * count)

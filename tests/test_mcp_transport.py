@@ -74,7 +74,15 @@ async def main():
 
             if name == "worker":
                 assert "write_file" not in tools and "read_file" not in tools, tools
-                advice = await call("call_agent", {"agent": "advisor", "task": "Which text should I use?"})
+                task = {"agent": "advisor", "task": "Which text should I use?"}
+                held = await call("call_agent", dict(task, decision={"choice": "split", "route": "review",
+                                                                     "reason": "Need to check which piece is independent."}))
+                assert held["dispatched"] is False
+                kept = await call("call_agent", {"agent": None, "task": None,
+                                                  "decision": {"choice": "keep", "route": "auto", "reason": "I own the final edit."}})
+                assert kept["dispatched"] is False
+                advice = await call("call_agent", dict(task, decision={"choice": "split", "route": "auto",
+                                                                       "reason": "The wording is an independent question."}))
                 mail = await call("read_messages", {})
                 assert mail["messages"][-1]["body"] == "Use lowercase.", mail
                 command = await call("project_echo", {})
@@ -146,6 +154,9 @@ class McpSessions(RuntimeWorkspace):
         events = [json.loads(line) for line in (folder / "events.jsonl").read_text().splitlines()]
         transports = {e["actor"] for e in events if e.get("type") == "agentctl.peer.transport" and e.get("transport") == "mcp"}
         self.assertEqual(transports, {"worker", "advisor", "reviewer"})
+        decisions = [e for e in events if e.get("type") == "agentctl.delegation.decision"]
+        self.assertEqual([(e["choice"], e["route"], e["dispatch_allowed"]) for e in decisions],
+                         [("split", "review", False), ("keep", "auto", False), ("split", "auto", True)])
         tools_run = [(e["actor"], e["tool"]) for e in events if e.get("type") == "agentctl.tool.completed"]
         for expected in [("worker", "call_agent"), ("advisor", "send_message"), ("worker", "read_messages"),
                          ("worker", "project_echo"), ("reviewer", "read_skill")]:
@@ -165,7 +176,7 @@ class McpSessions(RuntimeWorkspace):
             answer.write_text(json.dumps({"summary": "done", "artifacts": []}))
             return answer
         with patch("agentctl.native_peer.run_turn", fake_turn):
-            asyncio.run(native_call(runtime, "advisor", "Task", ("advisor",),
+            asyncio.run(native_call(runtime, "advisor", runtime.goal, "Task", ("advisor",),
                                     {"type": "object"}, False, "call-1"))
         self.assertEqual(calls, [{}], "no MCP bridge is attached when the agent has no Glass actions")
 

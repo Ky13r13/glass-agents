@@ -39,6 +39,7 @@ if codex:
             response = {"turn": {"final": {"decision": "accept", "feedback": "Checked the received evidence."}}}
     elif "Turn 1 of" in contract:
         assert "Assigned by: worker\n" in contract and "Which text should I use?" in contract
+        assert packet.splitlines()[2] == "Which text should I use?"
         assert "turn" in schema["properties"]
         response = {"turn": {"send_message": {"agent": "worker", "message": "Use lowercase."}}}
     else:
@@ -52,7 +53,9 @@ else:
     print(json.dumps({"type": "step_finish", "part": {"reason": "tool-calls"}}))
     print(json.dumps({"type": "step_start"}))
     if "Turn 1 of" in contract:
-        response = {"turn": {"call_agent": {"agent": "advisor", "task": "Which text should I use?"}}}
+        response = {"turn": {"call_agent": {"agent": "advisor", "task": "Which text should I use?",
+                                            "decision": {"choice": "delegate", "route": "auto",
+                                                         "reason": "The advisor can choose the wording."}}}}
     else:
         assert "Write cobalt." in contract and "Use lowercase." in contract
         Path("note.txt").write_text("cobalt\n")
@@ -108,8 +111,9 @@ class NativePeers(RuntimeWorkspace):
                            for name in ("check", "other")}
         config["agents"]["advisor"].update(backend="codex", skills=[], project_tools=["check"])
         runtime = self.make_runtime(driver=None, config=config)
-        async def turn(rt, actor, contract, schema, number, call_id):
+        async def turn(rt, actor, goal, contract, schema, number, call_id):
             self.assertEqual(actor, "advisor")
+            self.assertEqual(goal, "Check it")
             self.assertIn("project_check", json.dumps(schema))
             self.assertNotIn("project_other", json.dumps(schema))
             if number == 1:
@@ -157,6 +161,32 @@ class NativePeers(RuntimeWorkspace):
         self.assertEqual(narrowed["agents"]["worker"]["write_scope"], ["src/export*.py"])
 
 
+    def test_turn_protocol_returns_oversized_assignment_to_the_lead(self):
+        from agentctl.delegation import PEER_TASK_LIMIT
+
+        config = starter_config()
+        config["agents"]["worker"].update(backend="codex", skills=[])
+        rt = self.make_runtime(driver=None, config=config)
+        answer = self.base / "answer.json"
+
+        async def turn(runtime, actor, goal, contract, schema, number, call_id):
+            self.assertEqual(actor, "worker")
+            if number == 1:
+                action = {"call_agent": {"agent": "advisor", "task": "x" * (PEER_TASK_LIMIT + 1)}}
+            else:
+                self.assertEqual(number, 2)
+                self.assertIn("call_agent rejected", contract)
+                self.assertIn("send one focused slice", contract)
+                action = {"final": {"summary": "Kept the work.", "artifacts": []}}
+            write_json(answer, {"turn": action})
+            return answer
+
+        with patch("agentctl.native_peer.run_turn", side_effect=turn):
+            result = asyncio.run(rt.call_agent("worker", "Inspect the export"))
+        self.assertEqual(result["summary"], "Kept the work.")
+        self.assertEqual(rt.state["agent_calls"], 1)
+
+
 class LocalPeer(LocalWorkspace):
     def chat_answer(self, body):
         if len(self.requests) == 1:
@@ -190,6 +220,8 @@ class LocalPeer(LocalWorkspace):
             self.assertIn("turn", request["format"]["properties"])
             self.assertNotIn("tools", request)
         prompt = self.requests[-1]["messages"][-1]["content"]
+        self.assertIn("Return only JSON matching the supplied output schema.", prompt)
+        self.assertNotIn('"anyOf"', prompt)
         self.assertIn("Python Development Patterns", prompt)
         self.assertIn("SDK result", prompt)
         self.assertIn("Quote fields.", prompt)

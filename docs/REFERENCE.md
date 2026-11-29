@@ -42,6 +42,8 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 
 `agents run` and `agents ask` route messages and delegated tasks using each agent's `peers` list across all managed backends. `agents events ID --follow` shows calls and returned results. In `examples/agents-mixed.json`, the `codex-led` workflow starts a Codex coder with a Claude SDK advisor and reviewer.
 
+Feedback reviewers and swarm critics assess maintainability alongside correctness. They check the normal entry point, unnecessary indirection, and test discovery and regression coverage. Reviewers can request revision after passing checks.
+
 `codex-local` is experimental and read-only. The `local` backend is a read-only analyst. Within a managed workflow it can request actions from Glass through structured responses. Select a new `start` task to move from an earlier read-only continuation to an editing task.
 
 ## Editable defaults
@@ -90,6 +92,10 @@ The local packet allowance + output allowance + 512 must fit the configured loca
 ## Workflow prerequisites
 
 Single and feedback workflows can declare an ordered `prerequisites` array of distinct read-only agents. The controller runs them once before the lead, passes their findings to the lead, and stops if a prerequisite fails. Feedback reviewers also receive the findings.
+
+`reserve_agents` makes configured specialists available to the lead of a single or feedback workflow. The lead invokes them on demand through `call_agent`. Peer assignments have a 1,200-character limit, and reserve calls use the workflow's regular budget and write-scope checks.
+
+`call_agent` accepts a delegation decision with `choice`, `route`, and `reason`. The controller records it and dispatches one peer for `auto` combined with `delegate` or `split`. A `review` route or `keep` choice returns control to the lead.
 
 Managed agent `write_scope` accepts relative paths, directory prefixes, and fnmatch-style globs. Use an empty list for a read-only role. Glass audits changes after execution, and filesystem enforcement depends on the selected backend.
 

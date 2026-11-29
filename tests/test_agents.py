@@ -165,6 +165,37 @@ class ManagedAgents(RuntimeWorkspace):
         self.assertEqual(state["status"],"accepted")
         self.assertIn("CURRENT_WORKER_OUTPUT_493",seen[0])
 
+    def test_maintainability_review_can_request_a_revision_after_checks_pass(self):
+        direct = "def export_csv(rows):\n    return ','.join(row.strip() for row in rows)\n"
+        wrapped = ("def _join(rows):\n    return ','.join(row.strip() for row in rows)\n\n"
+                   "def export_csv(rows):\n    return _join(rows)\n")
+        finding = "Inline _join in src/export.py. It has one caller and adds no behavior. Rerun smoke."
+        config = starter_config()
+        smoke = "from src.export import export_csv; assert export_csv([' a ', 'b']) == 'a,b'"
+        config["tools"]["smoke"] = {"argv": [sys.executable, "-c", smoke]}
+        config["workflows"]["default"]["required_checks"] = ["smoke"]
+
+        async def driver(rt, actor, prompt, stack, reviewer):
+            if reviewer:
+                self.assertIn('"observed_paths_since_start"', prompt)
+                self.assertIn('"changed": ["src/export.py"]', prompt)
+                self.assertIn("pass-through wrappers", prompt)
+                self.assertIn("discovered by the project's test command", prompt)
+                current = await rt.tool(actor, "read_file", {"path": "src/export.py"}, stack)
+                if "def _join" in current["text"]:
+                    return {"decision": "revise", "feedback": finding}
+                return {"decision": "accept", "feedback": "The entry point now contains the behavior directly."}
+            contents = direct if finding in prompt else wrapped
+            await rt.tool(actor, "write_file", {"path": "src/export.py", "content": contents}, stack)
+            return {"summary": "Updated the export.", "artifacts": []}
+
+        state = self.run_async(self.make_runtime(driver, config).run())
+        self.assertEqual(state["status"], "accepted", state["error"])
+        self.assertTrue(state["history"][0]["checks_pass"])
+        self.assertFalse(state["history"][0]["accepted"])
+        self.assertEqual(state["history"][0]["review"]["decision"], "revise")
+        self.assertEqual((self.root / "src/export.py").read_text(), direct)
+
     def test_iteration_and_agent_call_limits_are_enforced_in_code(self):
         async def revise(rt,actor,prompt,stack,reviewer):
             return {"decision":"revise","feedback":"Another pass is needed."} if reviewer else {"summary":"Draft.","artifacts":[]}
@@ -194,6 +225,82 @@ class ManagedAgents(RuntimeWorkspace):
         rt.workflow["max_depth"]=1
         with self.assertRaises(BudgetReached):
             self.run_async(rt.call_agent("advisor","Inspect",stack=("worker",)))
+
+    def test_peer_assignment_is_bounded_and_uses_its_own_packet(self):
+        from agentctl.delegation import PEER_TASK_LIMIT, PeerTaskTooLarge
+
+        broad_goal = "Plan the entire migration across every service"
+        narrow_task = "Check if src/export.py quotes CSV values. Return the relevant line and one example."
+        invoked = []
+
+        async def driver(rt, actor, prompt, stack, reviewer):
+            invoked.append(actor)
+            if actor == "worker":
+                self.assertIn("Before delegating", prompt)
+                self.assertIn(broad_goal, prompt)
+                with self.assertRaisesRegex(PeerTaskTooLarge, str(PEER_TASK_LIMIT)):
+                    await rt.tool("worker", "call_agent",
+                                  {"agent": "advisor", "task": "x" * (PEER_TASK_LIMIT + 1)}, stack)
+                return await rt.tool("worker", "call_agent", {"agent": "advisor", "task": narrow_task}, stack)
+            self.assertIn(f"Your task: {narrow_task}", prompt)
+            self.assertIn("# Task\n\n" + narrow_task, prompt)
+            self.assertNotIn(broad_goal, prompt)
+            return {"summary": "Checked quoting.", "artifacts": []}
+
+        rt = self.make_runtime(driver=driver)
+        rt.goal = broad_goal
+        rt.context = "# Task\n\n" + broad_goal
+        self.assertEqual(self.run_async(rt.call_agent("worker", "Plan the work"))["summary"], "Checked quoting.")
+        self.assertEqual(invoked, ["worker", "advisor"])
+        self.assertEqual(rt.state["agent_calls"], 2)
+
+    def test_automatic_delegation_decision_requires_a_peer_assignment(self):
+        rt = self.make_runtime()
+        args = {"agent": None, "task": None,
+                "decision": {"choice": "split", "route": "auto", "reason": "Two independent changes."}}
+        with self.assertRaisesRegex(UserError, "needs a peer and one focused assignment"):
+            self.run_async(rt.tool("worker", "call_agent", args))
+        self.assertEqual(rt.state["agent_calls"], 0)
+
+    def test_lead_brings_in_a_reserve_only_when_the_first_slice_needs_followup(self):
+        config = starter_config()
+        config["agents"]["test-specialist"] = {"instructions": "Find relevant regression tests.", "write_scope": []}
+        config["workflows"]["default"].update(type="single", agent="worker", reserve_agents=["test-specialist"])
+        del config["workflows"]["default"]["worker"]
+        del config["workflows"]["default"]["reviewer"]
+
+        async def driver(rt, actor, prompt, stack, reviewer):
+            if actor == "worker":
+                self.assertIn("On-demand specialists: test-specialist", prompt)
+                roster = await rt.tool(actor, "list_agents", {}, stack)
+                self.assertEqual([a["name"] for a in roster["agents"] if a["on_demand"]], ["test-specialist"])
+                advice = await rt.tool(actor, "call_agent", {"agent": "advisor", "task": "Inspect the CSV writer."}, stack)
+                if advice["summary"] == "Coverage gap":
+                    return await rt.tool(actor, "call_agent", {"agent": "test-specialist",
+                                                               "task": "Find the quoted-field regression test."}, stack)
+            elif actor == "advisor":
+                self.assertNotIn("call_agent", rt.tool_definitions(actor))
+                return {"summary": "Coverage gap" if needs_help else "Covered", "artifacts": []}
+            return {"summary": "Done", "artifacts": []}
+
+        for needs_help in (False, True):
+            with self.subTest(needs_help=needs_help):
+                rt = self.make_runtime(driver=driver, config=config)
+                state = self.run_async(rt.run_single())
+                self.assertEqual(state["status"], "completed", state["error"])
+                expected = ["worker", "advisor"] + (["test-specialist"] if needs_help else [])
+                self.assertEqual([call["name"] for call in state["agent_activity"].values()], expected)
+                self.assertEqual([a["name"] for a in state["agent_activity"].values() if a.get("on_demand")],
+                                 expected[2:])
+                self.assertNotIn("test-specialist", config["agents"]["worker"]["peers"])
+
+    def test_reserve_writer_must_fit_leads_scope(self):
+        config = starter_config()
+        config["workflows"]["default"]["reserve_agents"] = ["advisor"]
+        config["agents"]["worker"]["write_scope"] = ["src/**"]
+        config["agents"]["advisor"]["write_scope"] = ["docs/**"]
+        with self.assertRaisesRegex(UserError, "within the lead's scope"):
+            validate_config(config)
 
     def test_readers_cannot_write_and_file_tools_reject_escapes_and_symlinks(self):
         rt=self.make_runtime()

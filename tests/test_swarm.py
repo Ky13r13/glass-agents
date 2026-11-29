@@ -175,6 +175,8 @@ class SwarmRuns(SwarmWorkspace):
         state = asyncio.run(rt.run())
         self.assertEqual(state["status"], "limit_reached")
         round_two_b = [p for p in seen["b"] if "Your task: Round 2." in p][0]
+        self.assertIn("Maintainability review for changed code and tests", seen["critic"][0])
+        self.assertIn("Choose revise for a concrete maintainability blocker", seen["critic"][0])
         self.assertIn("Current leading candidate: a", round_two_b)
         self.assertIn("CRITIC_NOTE_17", round_two_b)
         self.assertIn("reset to the leader's version", round_two_b)

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from .common import UserError, new_id
+from .review_policy import MAINTAINABILITY_REVIEW
 
 
 ROLES = {
@@ -17,7 +18,7 @@ ROLES = {
     "experiment-review": ("read-only", "Independently inspect the experiment specification, commands, trial history and result artifacts. Check timestamp alignment, information leakage, chronological validation, realistic execution costs, benchmark fairness, reproducibility and whether repeated searches used validation data. Distinguish an actual run from a proposed experiment and simulation assumptions from observed facts. Return a shortlist with evidence or explicitly report that no candidate qualifies. Keep the final holdout out of research feedback. Do not run trading or broker commands."),
     "diagnose": ("read-only", "Trace the reported behavior to source. Identify a reproducible failure, likely cause, relevant files, and uncertainties. Return evidence with paths. Do not edit files or claim a reproduction you did not run."),
     "implement": ("workspace-write", "Implement the smallest coherent change supported by the investigation. Preserve unrelated work and public behavior outside the task. Run relevant checks when permitted and report exact commands, exit results and remaining gaps."),
-    "review": ("read-only", "Independently inspect the current code or produced deliverables against the task and dependency findings. Report only actionable findings with severity, source evidence, and suggested verification. Distinguish confirmed defects from hypotheses. Finish with READY_FOR_HUMAN_REVIEW or NEEDS_WORK and reasons; this is advisory, not approval."),
+    "review": ("read-only", "Independently inspect the current code or produced deliverables against the task and dependency findings. Report actionable findings with severity, source evidence, and suggested verification. Distinguish confirmed defects from hypotheses."),
     "test-plan": ("read-only", "Identify risk-bearing behavior, existing tests, missing edge cases and concrete acceptance checks. Prefer tests that expose a plausible failure. Return files and expected outcomes, not boilerplate coverage targets."),
     "test-build": ("workspace-write", "Add focused regression or boundary tests based on the supplied risk assessment. Do not change production behavior unless explicitly requested. Run the relevant tests and report actual results and environment limitations."),
     "doc-audit": ("read-only", "Compare existing setup and usage documentation with actual source and configuration. Identify missing prerequisites, stale commands and important interfaces. Cite files and mark commands not executed."),
@@ -81,6 +82,8 @@ def template_config(name, backend="codex", output_dir=None, write_scope=(), mode
                 text += f" Write supporting artifacts only beneath {output_dir}. Preserve input files."
         if not writes:
             text += "\nReturn findings in your final answer; the runner saves it. Do not write a report file."
+        if not spec["writes"] and role == "review":
+            text += "\n\n" + MAINTAINABILITY_REVIEW + "\nFinish with READY_FOR_HUMAN_REVIEW or NEEDS_WORK and give your reasons."
         # OpenCode's CLI-managed access is for writers. Use Codex for read-only roles.
         role_backend = "codex" if backend == "opencode" and not writes else backend
         agents[role] = {"backend": role_backend, "instructions": text, "write_scope": scopes if writes else []}

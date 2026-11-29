@@ -235,6 +235,9 @@ def agentctl_summary(event, kind):
     label = actor + " · " + kind.removeprefix("agentctl.").replace(".", " ")
     if kind == "agentctl.agent.message":
         return {"kind": "message", "label": label, "text": str(event.get("text", ""))}
+    if kind == "agentctl.delegation.decision":
+        return {"kind": "message", "label": f"{actor} · {event['choice']} ({event['route']})",
+                "text": str(event["reason"])}
     if kind == "agentctl.review.decision":
         return {"kind": "message", "label": label,
                 "text": json.dumps({"review": event.get("review"), "checks_pass": event.get("checks_pass"),

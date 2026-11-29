@@ -325,9 +325,11 @@ class LocalAPI(LocalWorkspace):
         config = starter_config()
         config["tools"]["inspect"] = {"description": "Inspect fixture output", "argv": ["secret-command-argument"]}
         write_json(self.root / ".agentctl/agents.json", config)
-        self.draft_proposal = {"summary": "Ollama fixture", "lead": "builder", "reviewer": "", "agents": [
+        self.draft_proposal = {"summary": "Ollama fixture", "lead": "builder", "reviewer": "review", "agents": [
             {"name": "builder", "backend": "codex", "instructions": "Build the fixture.",
-             "write_scope": ["**"], "peers": [], "skills": ["taste-application"], "project_tools": ["inspect"]}]}
+             "write_scope": ["**"], "peers": [], "skills": ["taste-application"], "project_tools": ["inspect"]},
+            {"name": "review", "backend": "codex", "instructions": "Review the scaffold.",
+             "write_scope": [], "peers": [], "skills": [], "project_tools": []}]}
         manager = Dashboard(self.root, self.cfg)
         self.addCleanup(manager.close)
         result = manager.draft_team({"provider": "local", "goal": "Create a demo using taste-application",
@@ -336,6 +338,7 @@ class LocalAPI(LocalWorkspace):
         request = self.requests[-1]
         prompt = request["messages"][-1]["content"]
         self.assertIn("# Draft a Glass team", prompt)
+        self.assertIn("A scaffold draft requires one writing lead and a distinct read-only reviewer.", prompt)
         self.assertIn("HANDOFF-TEMPLATE.md", prompt)
         self.assertIn("Inspect fixture output", prompt)
         self.assertNotIn("secret-command-argument", prompt)

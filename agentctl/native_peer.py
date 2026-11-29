@@ -17,6 +17,7 @@ from .adapters import event_summary
 from .agent_config import validate_value
 from .agent_runtime import BudgetReached, clean, object_schema, read_mail
 from .common import Store, UserError, digest, new_id, read_text, write_json, write_text
+from .delegation import PeerTaskTooLarge
 from .processes import run_process_thread
 from .runner import execute_run, prepare_run
 from .tool_broker import NATIVE_FILE_TOOLS, ToolSession, bridge_command, uses_mcp
@@ -25,9 +26,12 @@ from .tool_broker import NATIVE_FILE_TOOLS, ToolSession, bridge_command, uses_mc
 def turn_schema(runtime, actor, final_schema):
     tools = runtime.tool_definitions(actor)
     choices = [object_schema({"final": final_schema}, ["final"])]
-    for name in ("send_message", "call_agent", "read_skill", "read_skill_page"):
+    for name in ("list_agents", "send_message", "call_agent", "read_skill", "read_skill_page"):
         if name in tools:
-            choices.append(object_schema({name: tools[name][1]}, [name]))
+            schema = tools[name][1]
+            if name == "call_agent":
+                schema = {"anyOf": schema["anyOf"]}
+            choices.append(object_schema({name: schema}, [name]))
     # Configured input schemas can contain optional fields and local references outside the CLI schema subset.
     for name in runtime.agent_spec(actor)["project_tools"]:
         operation = "project_" + name
@@ -52,7 +56,7 @@ def preview(value, limit):
     return text if len(text) <= limit else text[:limit] + " [truncated]"
 
 
-async def run_turn(runtime, actor, contract, schema, turn, call_id, mcp_bridge=None, tool_timeout=None):
+async def run_turn(runtime, actor, goal, contract, schema, turn, call_id, mcp_bridge=None, tool_timeout=None):
     agent = runtime.agent_spec(actor)
     backend = agent["backend"]
     if backend != "local":
@@ -60,7 +64,7 @@ async def run_turn(runtime, actor, contract, schema, turn, call_id, mcp_bridge=N
         write_text(path, contract)
         contract = f"Read the full role and response contract in {path}. Follow it and return the required JSON."
     permission = "workspace-write" if agent["write_scope"] else "read-only"
-    record = prepare_run(runtime.root, runtime.cfg, runtime.goal, backend, permission,
+    record = prepare_run(runtime.root, runtime.cfg, goal, backend, permission,
                          model=agent.get("model"), write_scope=agent["write_scope"],
                          parent=runtime.folder.name, managed_contract=contract, mcp_bridge=mcp_bridge,
                          tool_timeout=tool_timeout)
@@ -99,7 +103,7 @@ def parse_answer(answer, actor, *, allow_text=False):
         return {"summary": raw[:18000], "artifacts": [str(answer)]}
 
 
-async def mcp_call(runtime, actor, prompt, stack, final_schema, call_id):
+async def mcp_call(runtime, actor, goal, prompt, stack, final_schema, call_id):
     """One provider session; Glass tools are served over MCP and executed by the controller."""
     agent = runtime.agent_spec(actor)
     tools = sorted(name for name in runtime.tool_definitions(actor) if name not in NATIVE_FILE_TOOLS)
@@ -125,20 +129,22 @@ async def mcp_call(runtime, actor, prompt, stack, final_schema, call_id):
         timeout = max(30, int(runtime.deadline - time.monotonic()) + 30)
         async with ToolSession(runtime, actor, stack, runtime.loop_folder / "mcp", limit) as session:
             runtime.emit("peer.transport", actor, call_id=call_id, transport="mcp", tools=tools)
-            answer = await run_turn(runtime, actor, role, final_schema, 1, call_id,
+            answer = await run_turn(runtime, actor, goal, role, final_schema, 1, call_id,
                                     mcp_bridge=bridge_command(session.session_file), tool_timeout=timeout)
     return parse_answer(answer, actor)
 
 
-async def native_call(runtime, actor, prompt, stack, final_schema, reviewer, call_id):
+async def native_call(runtime, actor, goal, prompt, stack, final_schema, reviewer, call_id):
     agent = runtime.agent_spec(actor)
     peers = agent["peers"]
     has_actions = bool(peers or agent["skills"] or agent["project_tools"])
     if has_actions and uses_mcp(actor, runtime.config["agents"]):
-        return await mcp_call(runtime, actor, prompt, stack, final_schema, call_id)
+        return await mcp_call(runtime, actor, goal, prompt, stack, final_schema, call_id)
     schema = turn_schema(runtime, actor, final_schema) if has_actions else final_schema
-    role = (f"{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n{prompt}\n"
-            f"Return only JSON matching this schema:\n{json.dumps(schema)}")
+    response_format = "Return only JSON matching the supplied output schema."
+    if agent["backend"] not in {"local", "codex-local"}:
+        response_format = f"Return only JSON matching this schema:\n{json.dumps(schema)}"
+    role = f"{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n{prompt}\n{response_format}"
     if agent["project_tools"]:
         specs = {name: {field: runtime.config["tools"][name][field] for field in ("description", "input_schema")}
                  for name in agent["project_tools"]}
@@ -161,7 +167,7 @@ async def native_call(runtime, actor, prompt, stack, final_schema, reviewer, cal
                 contract += f"\nTurn {turn} of {limit}. Choose one operation or final.\n" + "\n".join(history)
             if loaded_skills:
                 contract += "\nLoaded skill instructions:\n" + "\n\n".join(loaded_skills.values())
-            answer = await run_turn(runtime, actor, contract, schema, turn, call_id)
+            answer = await run_turn(runtime, actor, goal, contract, schema, turn, call_id)
         response = parse_answer(answer, actor, allow_text=not (has_actions or reviewer))
         if not has_actions:
             return response
@@ -176,7 +182,11 @@ async def native_call(runtime, actor, prompt, stack, final_schema, reviewer, cal
                 args = json.loads(args["input_json"])
             except ValueError as exc:
                 raise UserError("Project command arguments must be valid JSON.") from exc
-        result = await runtime.tool(actor, operation, args, stack)
+        try:
+            result = await runtime.tool(actor, operation, args, stack)
+        except PeerTaskTooLarge as exc:
+            history.append(f"{operation} rejected: {exc}")
+            continue
         if operation in {"read_skill", "read_skill_page"}:
             loaded_skills[args["name"]] = result
             continue

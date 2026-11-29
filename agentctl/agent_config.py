@@ -257,6 +257,19 @@ def validate_config(supplied):
                 or any(not isinstance(a, str) or a not in agents or a in main_roles or agents[a]["write_scope"]
                        for a in prerequisites) or len(set(prerequisites)) != len(prerequisites)):
             raise UserError(f"Workflow {name} prerequisites must be distinct read-only agents outside the main roles of a single or feedback workflow.")
+        reserve = workflow.get("reserve_agents", [])
+        if (not isinstance(reserve, list) or (kind == "swarm" and reserve)
+                or any(not isinstance(a, str) or a not in agents or a in main_roles or a in prerequisites
+                       for a in reserve) or len(set(reserve)) != len(reserve)):
+            raise UserError(f"Workflow {name} reserve_agents must be distinct configured agents outside its lead, reviewer, and prerequisites.")
+        if reserve:
+            lead = workflow.get("worker") or workflow["agent"]
+            if any(not covered(scope, agents[lead]["write_scope"]) for a in reserve for scope in agents[a]["write_scope"]):
+                raise UserError(f"Workflow {name} reserve agents need write scopes within the lead's scope.")
+            effective = workflow_agents(agents, workflow)
+            for actor, agent in effective.items():
+                if agent["tool_transport"] == "mcp" and delegates_to_local(actor, effective):
+                    raise UserError(f"Agent {actor} needs tool_transport turns to delegate to another local agent in workflow {name}.")
         for key, default in LIMITS.items():
             workflow.setdefault(key, default)
             value = workflow[key]
@@ -399,6 +412,16 @@ def run_succeeded(record, interactive_ok=False):
     return record["backend"] != "claude-sdk" or record.get("loop_outcome") in {"accepted", "completed"}
 
 
+def workflow_agents(agents, workflow):
+    """Give the active workflow's lead access to its explicitly configured reserves."""
+    reserve = workflow.get("reserve_agents", [])
+    if not reserve:
+        return agents
+    lead = workflow.get("worker") or workflow["agent"]
+    peers = list(dict.fromkeys(agents[lead]["peers"] + reserve))
+    return {**agents, lead: dict(agents[lead], peers=peers)}
+
+
 def workflow_members(config, name):
     workflow = config["workflows"][name]
     if workflow["type"] == "swarm":
@@ -408,12 +431,13 @@ def workflow_members(config, name):
     else:
         pending = [workflow["worker"], workflow["reviewer"]]
     pending.extend(workflow.get("prerequisites", []))
+    agents = workflow_agents(config["agents"], workflow)
     members = set()
     while pending:
         agent = pending.pop()
         if agent not in members:
             members.add(agent)
-            pending.extend(config["agents"][agent]["peers"])
+            pending.extend(agents[agent]["peers"])
     return [agent for agent in config["agents"] if agent in members]
 
 

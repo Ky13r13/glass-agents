@@ -44,6 +44,8 @@ flowchart TD
 
 Each iteration runs the worker, records actual tool results, runs required checks, then starts an independent reviewer. The controller validates the review JSON: accept, revise or reject. Accept requires passing tool contracts/checks, a current scanned-source fingerprint and no observed scope violation. Failed checks cannot be overridden by reviewer prose.
 
+Feedback reviewers and swarm critics use a short maintainability checklist for changed code and tests. They trace the normal entry point and direct callers, look for redundant wrappers or speculative abstraction, and identify which regression each test protects and how it gets discovered. They cite the affected code, the smallest fix, and how to verify it. Feedback reviewers receive a bounded list of scanned paths changed since the build began. A concrete maintainability blocker can trigger revision even when the configured checks pass.
+
 On revise, the controller sends feedback plus measured check evidence to the worker and starts the next iteration. Invalid decisions, execution errors, rejection and configured limits stop the run. Provider completion, workflow acceptance and correctness remain distinct.
 
 ## Agent interaction
@@ -59,6 +61,12 @@ On revise, the controller sends feedback plus measured check evidence to the wor
 | project_NAME | Invoke a specifically assigned, typed project command. |
 
 The `peers` array grants outbound permission by name. To allow notes in both directions, list each agent in the other's definition. Sending a message queues it for the recipient. Calling a peer starts a managed invocation and delivers its result to the caller. A peer can send a note back to its active caller. Glass checks delegation depth, rejects recursive calls, and requires a delegated writer's scope to fit inside the caller's scope before launch.
+
+Before delegating, the lead decides whether to handle the work itself, assign one independent slice, or split a larger job into slices. Each `call_agent` brief names one outcome, a scope such as a file, component, or question, and the expected evidence or artifact. Glass rejects briefs over 1,200 characters before launching a peer and returns the reason to the lead. Peer packets use the assignment to rank source excerpts.
+
+With `call_agent`, supply a `decision` with `choice` (`keep`, `delegate`, or `split`), `route` (`auto` or `review`), and a short `reason`. Only an automatic delegate or split dispatches a peer, and each dispatch covers one slice. Use null for `agent` and `task` when keeping the work or when there is no proposed assignment. A held decision returns `dispatched: false` to the lead and goes into the run's event stream. The original `agent` and `task` form still makes a direct call.
+
+To let a lead bring in extra specialists mid-run, select them under **Teams → Workflow → On-demand specialists** or add `"reserve_agents": ["test-specialist", "docs-specialist"]` to a single or feedback workflow in `agents.json`. Choose existing agent names. The lead can see and call them when another independent slice needs help. Each invocation counts against the same agent, tool, time, and cost limits. The team lead owns integration, and writers on the same checkout run exclusively.
 
 Claude SDK agents use the tools above through an in-process MCP server.
 

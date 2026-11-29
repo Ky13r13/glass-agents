@@ -52,6 +52,8 @@ def normalize_draft(proposal, config, backends, limit, mode):
     if mode == "read-only" and any(agent["write_scope"] for agent in agents.values()):
         raise UserError("The planner requested write access for a read-only task.")
     lead, reviewer = proposal["lead"], proposal["reviewer"]
+    if mode == "scaffold" and not reviewer:
+        raise UserError("A scaffold draft needs a distinct, read-only reviewer.")
     workflow = ({"type": "feedback", "worker": lead, "reviewer": reviewer} if reviewer
                 else {"type": "single", "agent": lead})
     checked = validate_config({"version": 1, "agents": agents, "tools": config["tools"], "workflows": {"draft": workflow}})
@@ -77,7 +79,9 @@ def normalize_draft(proposal, config, backends, limit, mode):
         if mode == "scaffold" and name == lead:
             instructions += ("\n\nFor a blank workspace, create a minimal runnable project in the requested stack, "
                              "including the entry point, dependency manifest where applicable, setup and run instructions, "
-                             "and an appropriate smoke check. Inspect the folder before creating files and preserve existing work.")
+                             "and a smoke check through the normal entry point. Keep the entry point easy to follow and "
+                             "use the project's test command for regression tests. Inspect the folder before creating files "
+                             "and preserve existing work.")
         if len(instructions) > 12000:
             raise UserError("A draft role's instructions exceed the saved configuration limit.")
         roster.append({"name": names[name], "backend": agent["backend"], "instructions": instructions,
@@ -102,6 +106,8 @@ def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", mod
     limit = min(200, MAX_MANAGED_AGENTS - len(config["agents"]))
     if limit < 1:
         raise UserError("The project roster is full. Remove unused agents before drafting another team.")
+    if mode == "scaffold" and limit < 2:
+        raise UserError("A scaffold draft needs room for a lead and a read-only reviewer. Remove an unused agent and try again.")
     schema_dependencies()
     skills = draft_catalog(goal)
     tools = {name: spec["description"][:240] for name, spec in config["tools"].items()}
