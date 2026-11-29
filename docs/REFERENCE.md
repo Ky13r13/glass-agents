@@ -48,7 +48,7 @@ Feedback reviewers and swarm critics assess maintainability alongside correctnes
 
 ## Editable defaults
 
-**dashboard** supports --port, --no-browser and --demo on Linux, WSL, and native Windows. Put the global -C project option before the command. The dashboard initializes the selected project when needed. The synthetic demo creates its own temporary workspace. **Teams** can draft with Codex, Claude Code, or Ollama, accepts a planner model override, and allows cancelling an in-progress draft. The run panel offers **Write access** for eligible queued and active runs.
+**dashboard** supports --port, --no-browser and --demo on Linux, WSL, and native Windows. On Windows, run `agentctl dashboard` and choose an existing project folder in the browser. Glass initializes that exact folder if needed and keeps it open for the lifetime of the dashboard process. On Linux and WSL, the command uses the current project. To open a project directly on any platform, put the global -C project option before the command. The synthetic demo creates its own temporary workspace. **Teams** can draft with Codex, Claude Code, or Ollama, accepts a planner model override, and allows cancelling an in-progress draft. The run panel offers **Write access** for eligible queued and active runs.
 
 The scripted start/context/resume commands also accept **--backend opencode**. OpenCode runs use the CLI's own permissions and require workspace-write scheduling; --read-only is rejected for this backend. Interactive terminal mode remains Codex-only. The dashboard supports managed headless tasks and fresh follow-ups.
 

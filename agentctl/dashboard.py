@@ -683,16 +683,46 @@ class DashboardServer(ThreadingHTTPServer):
     """
     daemon_threads = True
 
-    def __init__(self, address, dashboard, announce=None):
+    def __init__(self, address, dashboard=None, announce=None):
         self.dashboard = dashboard
+        self.project_guard = threading.Lock()
+        self.folder_dialog = threading.Lock()
+        self.closing = False
         self.token = secrets.token_urlsafe(32)
         self.sessions = set()
         self.session_guard = threading.Lock()
         self.launch_token = secrets.token_urlsafe(32)
         self.announce = announce
         super().__init__(address, Handler)
-        self.dashboard.access_port = self.server_port
+        if dashboard is not None:
+            dashboard.access_port = self.server_port
         self.cookie_name = f"glass_session_{self.server_port}"
+
+    def open_project(self, folder):
+        with self.project_guard:
+            if self.closing or self.dashboard is not None:
+                raise UserError("This dashboard already opened a project or is shutting down. Reload Glass.")
+            folder = Path(bounded_text(folder, "Project folder", 32767)).expanduser()
+            if not folder.is_absolute() or not folder.is_dir():
+                raise UserError("Choose an existing project folder or enter its full path.")
+            try:
+                dashboard = open_dashboard_project(folder.resolve())
+            except OSError as exc:
+                raise UserError(f"Could not open the project folder: {exc}") from exc
+            dashboard.access_port = self.server_port
+            self.dashboard = dashboard
+        return {"ok": True}
+
+    def browse_project(self):
+        from .dashboard_windows import choose_folder
+        if not self.folder_dialog.acquire(blocking=False):
+            raise UserError("A folder picker is already open.")
+        try:
+            if self.closing or self.dashboard is not None:
+                raise UserError("The project setup page is no longer active. Reload Glass.")
+            return {"folder": choose_folder()}
+        finally:
+            self.folder_dialog.release()
 
     def launch_url(self):
         return f"http://127.0.0.1:{self.server_port}/?token={self.launch_token}"
@@ -758,17 +788,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlsplit(self.path)
         if not post and url.path == "/internal/run-access":
+            dashboard = self.server.dashboard
+            if dashboard is None:
+                self.send({"error": "Choose a project folder first."}, 409)
+                return
             query = parse_qs(url.query)
             try:
-                result = self.server.dashboard.worker_scope(query.get("id", [""])[0], query.get("agent", [""])[0],
-                                                            self.headers.get("X-Glass-Worker", ""))
+                result = dashboard.worker_scope(query.get("id", [""])[0], query.get("agent", [""])[0],
+                                                self.headers.get("X-Glass-Worker", ""))
             except UserError as exc:
                 self.send({"error": str(exc)}, 403)
             else:
                 self.send(result)
             return
         names = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                 "/teams.js": ("teams.js", "text/javascript"),
+                 "/teams.js": ("teams.js", "text/javascript"), "/choose-project.js": ("choose-project.js", "text/javascript"),
                  "/portraits.js": ("portraits.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
                  "/flux.webp": ("flux.webp", "image/webp"), "/droplets.webp": ("droplets.webp", "image/webp")}
         signed_in = self.server.valid_session(self.headers.get("Cookie"))
@@ -792,8 +826,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
         if not post and url.path in names:
             name, mime = names[url.path]
+            if name == "index.html" and self.server.dashboard is None:
+                name = "choose-project.html"
             content = files("agentctl").joinpath("web", name).read_bytes()
-            if name == "index.html":
+            if url.path == "/":
                 content = content.replace(b"__AGENTCTL_TOKEN__", self.server.token.encode())
             self.send(content, content_type=mime if mime.startswith("image/") else mime + "; charset=utf-8")
             return
@@ -812,6 +848,16 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
                     raise UserError("Expected a JSON object.")
+                if url.path == "/api/project/open":
+                    self.send(self.server.open_project(body.get("folder")))
+                    return
+                if url.path == "/api/project/browse":
+                    self.send(self.server.browse_project())
+                    return
+            if dashboard is None:
+                self.send({"error": "Choose a project folder first."}, 409)
+                return
+            if post:
                 routes = {
                     "/api/jobs": lambda: dashboard.enqueue(body),
                     "/api/workflow": lambda: dashboard.launch_workflow(body),
@@ -856,10 +902,17 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_request(True)
 
 
+def open_dashboard_project(root):
+    if not (state_dir(root) / "config.toml").is_file():
+        initialize(root)
+    return Dashboard(root)
+
+
 def serve_dashboard(root, port=8765, open_browser=True, demo=False):
     if type(port) is not int or not 0 <= port <= 65535:
         raise UserError("Port must be between 0 and 65535.")
     temporary = None
+    dashboard = None
     if demo:
         temporary = tempfile.TemporaryDirectory(prefix="agentctl-demo-")
         root = Path(temporary.name) / "qte-research-demo"
@@ -869,19 +922,16 @@ def serve_dashboard(root, port=8765, open_browser=True, demo=False):
         from .demo import make_runtime
         runtime = make_runtime(root)
         cfg = dict(load_config(root), codex_bin=sys.executable, opencode_bin=sys.executable, _demo_script=str(runtime))
-    else:
-        # The dashboard is the first-run surface. Initialization is idempotent and
-        # preserves existing project guidance, so the UI can finish setup safely.
-        if not (state_dir(root) / "config.toml").is_file():
-            initialize(root)
-        cfg = load_config(root)
-    dashboard = Dashboard(root, cfg, demo=demo)
+        dashboard = Dashboard(root, cfg, demo=True)
+    elif root is not None:
+        dashboard = open_dashboard_project(root)
     server = None
     try:
         server = DashboardServer(("127.0.0.1", port), dashboard, announce=lambda text: print(text, flush=True))
         url = server.launch_url()
+        project_message = f"Project: {root}" if root is not None else "Choose a project folder in your browser."
         print(f"agentctl {__version__} dashboard: http://127.0.0.1:{server.server_port}\n"
-              f"Open (single-use link): {url}\nProject: {root}\n"
+              f"Open (single-use link): {url}\n{project_message}\n"
               "Press Ctrl+C to stop the dashboard and its managed jobs.", flush=True)
         if demo:
             dashboard.enqueue({"name": "Strategy researcher", "goal": "DEMO: inspect the strategy interface and propose an experiment contract.", "permission": "read-only", "model": "synthetic-fixture"})
@@ -894,7 +944,11 @@ def serve_dashboard(root, port=8765, open_browser=True, demo=False):
     finally:
         if server:
             server.server_close()
-        dashboard.close()
+            with server.project_guard:
+                server.closing = True
+                dashboard = server.dashboard
+        if dashboard is not None:
+            dashboard.close()
         if temporary:
             temporary.cleanup()
     return 0

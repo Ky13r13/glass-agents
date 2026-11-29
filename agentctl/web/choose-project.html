@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="agentctl-token" content="__AGENTCTL_TOKEN__">
+  <meta name="color-scheme" content="dark">
+  <title>Glass · Open a project</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/choose-project.js"></script>
+</head>
+<body class="login-page">
+  <main>
+    <h1>Open a project in Glass</h1>
+    <p>Choose an existing folder for your project. Glass will set it up if this is your first time opening it.</p>
+    <form id="project-form">
+      <label class="field" for="project-folder">Project folder
+        <input id="project-folder" type="text" placeholder="C:\Users\You\Documents\My Project" required>
+      </label>
+      <div class="setup-actions">
+        <button class="button secondary" type="button" id="browse">Browse folders</button>
+        <button class="button primary" type="submit" id="open">Open project</button>
+      </div>
+      <p id="project-status" role="status"></p>
+    </form>
+  </main>
+</body>
+</html>

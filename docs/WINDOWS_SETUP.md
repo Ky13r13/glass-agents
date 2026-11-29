@@ -1,41 +1,32 @@
 # Glass on Windows
 
-Use Windows PowerShell and a browser. You can try the demo without an AI account. For real work, use either Claude or Codex.
+## 1. Install once
 
-## 1. Get Glass and Python
-
-1. Open the [Glass repository on GitHub](https://github.com/Ky13r13/glass-agents). Click **Code → Download ZIP**, then right-click the ZIP in File Explorer and choose **Extract All**. If someone sent you the Glass ZIP, start with **Extract All**.
+1. Open the [Glass repository on GitHub](https://github.com/Ky13r13/glass-agents) and click **Code → Download ZIP**. Right-click the ZIP in File Explorer and choose **Extract All**. If someone sent you the Glass ZIP, start with **Extract All**.
 2. Install the **Python Install Manager** from [Python for Windows](https://www.python.org/downloads/windows/).
-3. Open the extracted folder that contains `README.md` and the `agentctl` folder. Click File Explorer’s address bar, type `powershell`, and press **Enter**. Paste each line below and press **Enter**.
+3. Open the extracted folder containing `README.md` and `agentctl`. In File Explorer's address bar, type `powershell` and press **Enter**. Run these commands one at a time.
 
 ```powershell
 py install 3.13
-py -3.13 -m agentctl dashboard --demo
+py -3.13 scripts\install_windows.py
 ```
 
-If the browser doesn’t open, copy the single-use link Glass prints in PowerShell (`http://127.0.0.1:8765/?token=…`) into your browser. The plain address only shows a sign-in notice. Press **Ctrl+C** in PowerShell to stop the demo.
+The installer puts Glass and its managed-agent dependencies in your Windows user profile and adds `agentctl` to your user PATH. Close your terminal app and reopen it after installation. Run the installer again from the updated Glass folder when you update.
 
-## 2. Connect the AI you have
+## 2. Open a project
 
-In the same PowerShell window, run these two lines once.
+In a new terminal, from any folder, run:
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install ".[agents]"
+agentctl dashboard
 ```
 
-**Claude Code only?** If Claude Code is already signed in and working in PowerShell, skip to step 3. Glass uses the Claude Agent SDK to draft and run Claude teams. You can use your working Claude Code session without creating a separate API key for Glass. If Glass reports a sign-in error, check that Claude Code works under the same Windows account that starts Glass.
+In the browser, click **Browse folders** and choose the folder containing your project. For a new project, create an empty folder in File Explorer first. You can also paste the folder's full path. Click **Open project** to initialize Glass there and open the workspace. Keep the terminal open while you use Glass. Press **Ctrl+C** to stop it.
 
-**Using Codex?** Follow the [official Windows Codex installation steps](https://github.com/openai/codex#quickstart), reopen PowerShell in your Glass folder, then run `codex login` and follow the sign-in prompts. If Glass can’t find it, run `(Get-Command codex.exe).Source` and paste the displayed path into **Connections → Codex**.
+If the browser doesn't open, open the single-use link printed in the terminal. To try Glass with synthetic activity and no AI account, run `agentctl dashboard --demo`.
 
-## 3. Start your first project
+## 3. Connect your AI and run a team
 
-These commands create and open a sample project folder under your Windows user folder. Keep PowerShell open while Glass is running.
+If Claude Code already works in your terminal, Glass can reuse its sign-in through the Claude Agent SDK. For Codex, follow the [Codex installation steps](https://github.com/openai/codex#quickstart), then run `codex login` in a fresh terminal. If Glass can't find Codex, run `(Get-Command codex.exe).Source` and paste that path into **Connections → Codex**.
 
-```powershell
-$project = Join-Path $env:USERPROFILE "Glass Projects\My First Project"
-New-Item -ItemType Directory -Force -Path $project | Out-Null
-.\.venv\Scripts\python.exe -m agentctl -C "$project" dashboard
-```
-
-Open **Teams** and describe your task. Under **Draft with**, choose **Claude Code** or **Codex**. Under **Runtimes the team can use**, check only the tools you have. If you only have Claude Code, check **Claude** and uncheck **Codex**. Click **Draft team**, review the proposal, then click **Save team** and **Launch team**. Choose **Start a new project** if the team should create the starting files.
+Open **Teams** and describe your task. Under **Draft with**, choose **Claude Code** or **Codex**. Under **Runtimes the team can use**, select the tools you have. Click **Draft team**, review the proposal, then click **Save team** and **Launch team**. Choose **Start a new project** if the team should create the starting files.

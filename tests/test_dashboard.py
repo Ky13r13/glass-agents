@@ -11,8 +11,10 @@ import sys
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from agentctl.adapters import connection_info, event_summary, process_connections, public_url
+from agentctl.cli import dispatch, parser
 from agentctl.common import Store, UserError, lock, state_dir, write_json
 from agentctl.dashboard import Dashboard, DashboardServer, TERMINAL
 from agentctl.dashboard_teams import team_state
@@ -426,6 +428,62 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         status,data=request("/api/jobs",auth,{"goal":"HTTP task"})
         self.assertEqual(status,200)
         job=json.loads(data);self.assertEqual(self.wait_job(manager,job["id"])["status"],"completed")
+
+    def test_windows_dashboard_opens_without_a_project_unless_directory_is_explicit(self):
+        with patch("agentctl.cli.sys.platform", "win32"), \
+             patch("agentctl.cli.project_root", return_value=self.root) as resolve, \
+             patch("agentctl.dashboard.serve_dashboard") as serve:
+            dispatch(parser().parse_args(["dashboard"]))
+            resolve.assert_not_called()
+            serve.assert_called_once_with(None, 8765, True, False)
+            dispatch(parser().parse_args(["-C", str(self.root), "dashboard"]))
+            resolve.assert_called_once_with(str(self.root))
+            serve.assert_called_with(self.root, 8765, True, False)
+
+    def test_project_picker_initializes_only_the_confirmed_folder(self):
+        folder = self.root / "My project"
+        folder.mkdir()
+        guidance = folder / "AGENTS.md"
+        guidance.write_text("# Existing project guidance\n", encoding="utf-8")
+        server = DashboardServer(("127.0.0.1", 0))
+
+        def cleanup():
+            server.shutdown()
+            server.server_close()
+            if server.dashboard is not None:
+                server.dashboard.close()
+
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(cleanup)
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        self.addCleanup(conn.close)
+        body = json.dumps({"folder": str(folder)})
+        headers = {"X-Agentctl-Token": server.token, "Content-Type": "application/json"}
+
+        def request(method, path, payload=None):
+            conn.request(method, path, payload, headers=headers)
+            response = conn.getresponse()
+            return response.status, response.read(), response.headers
+
+        self.assertEqual(request("POST", "/api/project/open", body)[0], 403)
+        status, _, login = request("GET", f"/?token={server.launch_token}")
+        self.assertEqual(status, 303)
+        headers["Cookie"] = login["Set-Cookie"].split(";", 1)[0]
+        self.assertIn(b"Open a project in Glass", request("GET", "/")[1])
+        self.assertEqual(request("GET", "/api/state")[0], 409)
+        with patch("agentctl.dashboard_windows.choose_folder", return_value=str(folder)):
+            status, result, _ = request("POST", "/api/project/browse", "{}")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(result)["folder"], str(folder))
+        self.assertEqual(request("POST", "/api/project/open", '{"folder":"relative"}')[0], 400)
+        self.assertFalse((folder / ".agentctl").exists())
+        self.assertEqual(request("POST", "/api/project/open", body)[0], 200)
+        self.assertTrue((folder / ".agentctl" / "config.toml").is_file())
+        self.assertEqual(guidance.read_text(encoding="utf-8"), "# Existing project guidance\n")
+        self.assertEqual(server.dashboard.root, folder)
+        self.assertIn(b"Glass home", request("GET", "/")[1])
+        self.assertEqual(request("GET", "/api/state")[0], 200)
+        self.assertEqual(request("POST", "/api/project/open", body)[0], 400)
 
     def test_connection_info_exposes_public_fields_without_credentials(self):
         (self.home/"config.toml").write_text('model_provider="localtest"\nmodel="test"\n[model_providers.localtest]\nbase_url="http://user:password@127.0.0.1:1234/v1?token=private"\napi_key="DO_NOT_RETURN"\n[mcp_servers.docs]\nurl="https://docs.example/mcp?api_key=private"\n')

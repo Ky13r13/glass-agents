@@ -20,7 +20,7 @@ from .workflows import catalog, prepare_template, template_config
 def parser():
     p = argparse.ArgumentParser(prog="agentctl", description="Prepare focused Codex sessions and bounded local analysis workers.")
     p.add_argument("--version", action="version", version=__version__)
-    p.add_argument("-C", "--directory", default=".", help="Project directory (put before the command).")
+    p.add_argument("-C", "--directory", help="Project directory (put before the command).")
     sub = p.add_subparsers(dest="command", required=True)
     from .agent_commands import add_commands
     add_commands(sub)
@@ -146,9 +146,16 @@ def dispatch(args):
                     "opencode_bin": values.get("opencode_bin", DEFAULTS["opencode_bin"]),
                     "claude_cli_path": values.get("claude_cli_path")})
         return 0
-    root = project_root(args.path if args.command == "init" and args.path else args.directory)
+    if args.command == "dashboard":
+        from .dashboard import serve_dashboard
+        root = None
+        if not args.demo and (args.directory is not None or sys.platform != "win32"):
+            root = project_root(args.directory or ".")
+        return serve_dashboard(root, args.port, not args.no_browser, args.demo)
+    directory = args.directory if args.directory is not None else "."
+    root = project_root(args.path if args.command == "init" and args.path else directory)
     if args.command == "agents" and args.agents_command == "init":
-        root = Path(args.directory).expanduser().resolve()
+        root = Path(directory).expanduser().resolve()
         if not root.is_dir():
             raise UserError("Agent project directory does not exist.")
     cfg = load_config(root)
@@ -156,9 +163,6 @@ def dispatch(args):
     if cmd == "agents":
         from .agent_commands import dispatch_agents
         return dispatch_agents(root, cfg, args)
-    if cmd == "dashboard":
-        from .dashboard import serve_dashboard
-        return serve_dashboard(root, args.port, not args.no_browser, args.demo)
     if cmd == "init":
         print_json(initialize(root))
         print("Ready. Try: agentctl context \"your task\"")

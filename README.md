@@ -14,6 +14,8 @@ bash install.sh --link --replace
 
 Then use `agentctl dashboard` from your project folder, or `agentctl dashboard --demo` from anywhere. The demo uses a temporary project with synthetic activity. Press Ctrl+C to stop the dashboard. Restart it after updating Glass to load the new UI.
 
+On Windows, follow the [one-time installation](docs/WINDOWS_SETUP.md). In a fresh terminal, run `agentctl dashboard` from any folder. In Glass, click **Browse folders**, choose your project folder, then click **Open project**. Glass runs its initial setup in the folder you choose.
+
 On the communication map, each agent appears as a glass droplet. Select one to follow its messages, see its current task, or address it during a live managed run.
 
 To use your actual project:
