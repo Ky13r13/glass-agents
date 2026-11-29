@@ -14,15 +14,15 @@ def activity():
     print('{"type":"planner.activity"}', flush=True)
 
 
-async def claude_proposal(prompt, schema, cli_path):
+async def claude_proposal(prompt, schema, cli_path, model):
     try:
         from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage
     except ImportError as exc:
         raise UserError('Install the managed-agent dependencies with pip install ".[agents]" and restart Glass.') from exc
     options = ClaudeAgentOptions(
         tools=[], allowed_tools=[], setting_sources=[], mcp_servers={}, strict_mcp_config=True,
-        max_turns=3, output_format={"type": "json_schema", "schema": schema},
-        cli_path=cli_path,
+        output_format={"type": "json_schema", "schema": schema},
+        cli_path=cli_path, model=model,
         stderr=lambda line: print(redact(line), file=sys.stderr, flush=True),
     )
     result = None
@@ -35,11 +35,11 @@ async def claude_proposal(prompt, schema, cli_path):
     return structured_result(result)
 
 
-def ollama_proposal(prompt, schema, cfg):
+def ollama_proposal(prompt, schema, cfg, model):
     space = cfg["local_num_ctx"] - tokens(prompt + json.dumps(schema)) - 512
     if space < cfg["local_num_predict"]:
         raise UserError("The task is too long for the configured Ollama context. Shorten it or choose another planner.")
-    response = Ollama(cfg).chat(prompt, schema=schema)
+    response = Ollama(cfg).chat(prompt, model=model, schema=schema)
     activity()
     if response.get("done_reason") == "length":
         raise UserError("Ollama reached its output limit. Ask for a smaller team or choose another planner.")
@@ -52,10 +52,11 @@ def main():
     try:
         request = json.load(sys.stdin)
         prompt, schema = request["prompt"], request["schema"]
+        model = request.get("model")
         if request["provider"] == "claude-sdk":
-            proposal = asyncio.run(claude_proposal(prompt, schema, request.get("claude_cli_path")))
+            proposal = asyncio.run(claude_proposal(prompt, schema, request.get("claude_cli_path"), model))
         elif request["provider"] == "local":
-            proposal = ollama_proposal(prompt, schema, request["config"])
+            proposal = ollama_proposal(prompt, schema, request["config"], model)
         else:
             raise UserError("Unsupported draft worker provider.")
         write_json(Path(request["output"]), proposal)

@@ -44,6 +44,24 @@ class RuntimeWorkspace(BaseWorkspace):
 
 
 class ManagedAgents(RuntimeWorkspace):
+    def test_operator_scope_is_frozen_per_invocation_and_changes_on_next_call(self):
+        from unittest.mock import patch
+        observed = []
+
+        async def driver(runtime, actor, prompt, stack, reviewer):
+            observed.append((runtime.agent_spec(actor)["write_scope"], "write_file" in runtime.tool_definitions(actor)))
+            return {"summary": "Finished", "artifacts": []}
+
+        runtime = self.make_runtime(driver=driver)
+        runtime.operator_access = {"fixture": True}
+        with patch("agentctl.agent_runtime.read_operator_scope", side_effect=[["src/**"], [], ["**"]]):
+            self.run_async(runtime.call_agent("worker", "First invocation"))
+            self.run_async(runtime.call_agent("worker", "Next invocation"))
+            with self.assertRaisesRegex(UserError, "stay read-only"):
+                self.run_async(runtime.call_agent("reviewer", "Review", reviewer=True))
+        self.assertEqual(observed, [(["src/**"], True), ([], False)])
+        self.assertEqual(runtime.config["agents"]["worker"]["write_scope"], ["**"])
+
     def test_initialization_is_portable_idempotent_and_preserves_existing_guidance(self):
         guide=self.root/"AGENTS.md";original=guide.read_bytes()
         first=initialize_agents(self.root)
@@ -73,6 +91,30 @@ class ManagedAgents(RuntimeWorkspace):
             config=starter_config();change(config)
             with self.subTest(config=config),self.assertRaises(UserError):
                 validate_config(config)
+
+    def test_declared_skill_is_advertised_and_loaded_on_demand(self):
+        config = starter_config()
+        self.assertEqual(config["agents"]["worker"]["skills"], ["ponytail"])
+        prompts = []
+        async def driver(runtime, actor, prompt, stack, reviewer):
+            prompts.append(prompt)
+            return {"summary": "done", "artifacts": []}
+        self.run_async(self.make_runtime(driver=driver, config=config).call_agent("worker", "Inspect this"))
+        self.assertIn("read_skill", prompts[0])
+        self.assertIn("ponytail", prompts[0])
+        self.assertNotIn("The best code is the code never written", prompts[0])
+        config["agents"]["advisor"]["skills"] = []
+        rt = self.make_runtime(config=config)
+        with self.assertRaisesRegex(UserError, "not assigned"):
+            self.run_async(rt.tool("advisor", "read_skill", {"name": "ponytail"}))
+        with self.assertRaises(UserError):
+            self.run_async(rt.tool("worker", "read_skill", {"name": "../README"}))
+
+    def test_unknown_skill_is_rejected(self):
+        config = starter_config()
+        config["agents"]["worker"]["skills"] = ["missing"]
+        with self.assertRaisesRegex(UserError, "Unknown agent skills"):
+            validate_config(config)
 
     def test_real_check_feedback_triggers_revision_and_managed_peer_calls(self):
         other=self.base/"unrelated-node-project"
@@ -295,7 +337,7 @@ class ManagedAgents(RuntimeWorkspace):
 
     def test_native_codex_peer_is_managed_through_existing_runner(self):
         config=starter_config()
-        config["agents"]["advisor"]["backend"]="codex"
+        config["agents"]["advisor"].update(backend="codex", skills=[])
         rt=self.make_runtime(driver=None,config=config)
         result=self.run_async(rt.call_agent("advisor","Inspect export interface"))
         self.assertIn("Inspected",result["summary"])
@@ -380,6 +422,38 @@ def fake_sdk(behavior=None):
 
 
 class SDKBridge(RuntimeWorkspace):
+    def test_turn_exhaustion_retains_model_and_cost_per_call(self):
+        module = fake_sdk()
+        async def response(client):
+            yield types.SimpleNamespace(subtype="init", data={"model": "opus-alias"})
+            assistant = type("AssistantMessage", (), {"model": "claude-opus-fixture", "content": []})
+            yield assistant()
+            hook = client.options.hooks["PostToolUse"][0].hooks[0]
+            advice = await hook({"tool_name": "mcp__agentctl__read_file", "hook_event_name": "PostToolUse"}, None, None)
+            self.assertIn("StructuredOutput", advice["hookSpecificOutput"]["additionalContext"])
+            yield module.ResultMessage(subtype="error_max_turns", is_error=True)
+        module.ClaudeSDKClient.receive_response = response
+        rt = self.make_runtime(driver=None)
+        rt.workflow["max_turns_per_agent"] = 3
+        with patch.dict(sys.modules, {"claude_agent_sdk": module}):
+            state = self.run_async(rt.run())
+        self.assertEqual(state["status"], "limit_reached")
+        self.assertEqual(next(iter(state["agent_activity"].values()))["reported_model"], "claude-opus-fixture")
+        self.assertEqual(state["reported_cost_usd"], .03)
+
+    def test_codex_reads_only_its_own_thread_model(self):
+        from agentctl.codex_session import thread_model
+        from agentctl.common import now
+        from datetime import datetime
+        started = now()
+        ident = "01234567-0000-4000-8000-0123456789ab"
+        folder = self.home / "sessions" / datetime.fromisoformat(started).astimezone().strftime("%Y/%m/%d")
+        folder.mkdir(parents=True)
+        (folder / f"rollout-fixture-{ident}.jsonl").write_text(json.dumps(
+            {"type": "turn_context", "payload": {"model": "gpt-fixture"}}))
+        self.assertEqual(thread_model(ident, started), "gpt-fixture")
+        self.assertIsNone(thread_model(ident[:-1] + "c", started))
+
     # Inherit workspace setup only; keep these bridge checks separate from provider benchmarks.
     def test_bridge_registers_typed_tools_and_allows_internal_structured_output(self):
         seen={}
@@ -390,6 +464,9 @@ class SDKBridge(RuntimeWorkspace):
             denied=await before({"tool_name":"Bash"},None,None)
             self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"],"deny")
             handlers={t.name:t for t in opts.mcp_servers["agentctl"]["tools"]}
+            self.assertNotIn("The best code is the code never written", opts.system_prompt)
+            skill = await handlers["read_skill"].handler({"name": "ponytail"})
+            self.assertIn("The best code is the code never written", skill["content"][0]["text"])
             result=await handlers["read_file"].handler({"path":"README.md"})
             self.assertIn("Example",result["content"][0]["text"])
             failed=await handlers["read_file"].handler({"path":"../escape"})

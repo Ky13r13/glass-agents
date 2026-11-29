@@ -18,8 +18,14 @@ from .runner import execute_run, prepare_run
 def turn_schema(runtime, actor, final_schema):
     tools = runtime.tool_definitions(actor)
     choices = [object_schema({"final": final_schema}, ["final"])]
-    for name in ("send_message", "call_agent"):
-        choices.append(object_schema({name: tools[name][1]}, [name]))
+    for name in ("send_message", "call_agent", "read_skill", "read_skill_page"):
+        if name in tools:
+            choices.append(object_schema({name: tools[name][1]}, [name]))
+    # Configured input schemas can contain optional fields and local references outside the CLI schema subset.
+    for name in runtime.agent_spec(actor)["project_tools"]:
+        operation = "project_" + name
+        arguments = object_schema({"input_json": {"type": "string"}}, ["input_json"])
+        choices.append(object_schema({operation: arguments}, [operation]))
     return object_schema({"turn": {"anyOf": choices}}, ["turn"])
 
 
@@ -48,7 +54,7 @@ class TurnStop(threading.Event):
         return super().is_set() or self.workflow_stop.is_set()
 
 
-async def run_turn(runtime, actor, contract, schema, turn):
+async def run_turn(runtime, actor, contract, schema, turn, call_id):
     agent = runtime.agent_spec(actor)
     backend = agent["backend"]
     if backend != "local":
@@ -66,6 +72,7 @@ async def run_turn(runtime, actor, contract, schema, turn):
     runtime.emit("peer.link", actor, run_id=record["id"], backend=backend, folder=record["folder"], turn=turn)
 
     def observe(child, event):
+        runtime.report_model(actor, call_id, child.get("reported_model"))
         if event:
             runtime.emit("peer.event", actor, event=event_summary(event), run_id=child["id"])
 
@@ -86,36 +93,45 @@ async def run_turn(runtime, actor, contract, schema, turn):
     return Path(result["folder"]) / "answer.md"
 
 
-async def native_call(runtime, actor, prompt, stack, final_schema, reviewer):
+async def native_call(runtime, actor, prompt, stack, final_schema, reviewer, call_id):
     agent = runtime.agent_spec(actor)
     peers = agent["peers"]
-    schema = turn_schema(runtime, actor, final_schema) if peers else final_schema
+    has_actions = bool(peers or agent["skills"] or agent["project_tools"])
+    schema = turn_schema(runtime, actor, final_schema) if has_actions else final_schema
     role = (f"{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n{prompt}\n"
             f"Return only JSON matching this schema:\n{json.dumps(schema)}")
+    if agent["project_tools"]:
+        specs = {name: {field: runtime.config["tools"][name][field] for field in ("description", "input_schema")}
+                 for name in agent["project_tools"]}
+        role += ("\nAssigned project commands: " + json.dumps(specs) +
+                 ". To call one, select project_<name> and supply its arguments as a JSON string in input_json.")
     if peers:
         roster = {name: runtime.agent_spec(name)["backend"] for name in peers}
         role += (f"\nAssigned peers: {json.dumps(roster)}. Choose one operation per turn. "
                  "send_message queues a note. call_agent runs a peer now and returns its result. "
                  "Use final to finish. Glass supplies recent exchanges on your next turn.")
     history = deque(maxlen=4)
+    loaded_skills = {}
     limit = runtime.workflow["max_turns_per_agent"]
     for turn in range(1, limit + 1):
         async with runtime.action_guard:
             runtime.budget()
             mail = read_mail(runtime.folder, actor)[-15:]
             contract = f"{role}\nRecent messages addressed to you: {json.dumps(clean(mail), ensure_ascii=False)}"
-            if peers:
-                contract += f"\nTurn {turn} of {limit}. Recent peer exchanges:\n" + "\n".join(history)
-            answer = await run_turn(runtime, actor, contract, schema, turn)
+            if has_actions:
+                contract += f"\nTurn {turn} of {limit}. Choose one operation or final.\n" + "\n".join(history)
+            if loaded_skills:
+                contract += "\nLoaded skill instructions:\n" + "\n\n".join(loaded_skills.values())
+            answer = await run_turn(runtime, actor, contract, schema, turn, call_id)
         raw = read_text(answer)
         try:
             response = json.loads(raw)
         except ValueError as exc:
-            if peers or reviewer:
+            if has_actions or reviewer:
                 raise UserError(f"Managed agent {actor} returned invalid JSON.") from exc
             # Existing single-turn native workers may report a plain-text summary.
             return {"summary": raw[:18000], "artifacts": [str(answer)]}
-        if not peers:
+        if not has_actions:
             return response
         validate_value(response, schema)
         operation, args = next(iter(response["turn"].items()))
@@ -123,7 +139,15 @@ async def native_call(runtime, actor, prompt, stack, final_schema, reviewer):
             return args
         if turn == limit:
             raise BudgetReached(f"Managed agent {actor} reached its {limit}-turn limit before a final response.")
+        if operation.startswith("project_"):
+            try:
+                args = json.loads(args["input_json"])
+            except ValueError as exc:
+                raise UserError("Project command arguments must be valid JSON.") from exc
         result = await runtime.tool(actor, operation, args, stack)
+        if operation in {"read_skill", "read_skill_page"}:
+            loaded_skills[args["name"]] = result
+            continue
         if operation == "send_message":
             result = {"queued": result["id"]}
         history.append(f"{operation} {preview(args, 800)}\nResult: {preview(result, 3200)}")

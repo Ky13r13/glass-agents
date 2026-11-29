@@ -1,31 +1,32 @@
 # Glass agents
 
+<img src="docs/glass-mascot.png" alt="Smiling blue Glass mascot" width="72" height="72">
+
 Glass is a local agent dashboard for **Claude Agent SDK, Codex, OpenCode, and Ollama**. Its CLI is `agentctl`. Attach agent definitions to a project, delegate to named peers, and follow their messages on the communication map. The dashboard supports Python 3.11+ on Linux, WSL, and native Windows. Managed agent workflows use optional dependencies.
 
 ## Open the dashboard
 
-From the repository root, launch the dashboard from your current source files.
+On Linux or WSL, run this once from the Glass checkout to make `agentctl` use your current source files:
 
 ~~~bash
-python3 -m agentctl dashboard --demo
+bash install.sh --link --replace
 ~~~
 
-The demo creates an isolated temporary project and clearly labeled synthetic CLI activity. It does not call a model or connect market data. Close the server with Ctrl+C.
-
-If you installed a standalone copy with `install.sh`, running plain `agentctl` uses the executable your shell finds on `PATH`. Check its location with `command -v agentctl`. That copy can keep showing an earlier dashboard after the source changes. Several builds report `0.4.0`, so use an explicit path when choosing a version.
+Then use `agentctl dashboard` from your project folder, or `agentctl dashboard --demo` from anywhere. The demo uses a temporary project with synthetic activity. Press Ctrl+C to stop the dashboard. Restart it after updating Glass to load the new UI.
 
 On the communication map, each agent appears as a glass droplet. Select one to follow its messages, see its current task, or address it during a live managed run.
 
 To use your actual project:
 
 ~~~bash
-python3 -m agentctl -C /path/to/your/project init
-python3 -m agentctl -C /path/to/your/project dashboard
+agentctl -C /path/to/your/project dashboard
 ~~~
 
 The dashboard opens at **http://127.0.0.1:8765**. In **Connections**, set the path to your existing Codex or OpenCode executable, then use **New agent** to choose a CLI, model, access mode, task, and optional input files. CLI authentication is reused from your terminal environment. **Check CLI** tests executable discovery/version, not provider authentication.
 
-In **Teams**, describe a project, choose **Draft with** (Codex, Claude Code, or Ollama), and click **Draft team**. Choose the runtimes the planner is allowed to put on the team separately. Glass shows the drafting stage, elapsed time, and the last provider activity. Choose **Start a new project** to include scaffolding in the approved run. Review the draft, save it, then click **Launch team**. Follow exchanges in the communication map and open **Results** for the output.
+In **Teams**, describe a project, choose **Draft with** (Codex, Claude Code, or Ollama), and click **Draft team**. Use **Load models** to choose a model by name. The planner uses bundled drafting guidance, matching skills and configured project tools to propose assignments for each delegate. Choose the runtimes the planner is allowed to put on the team separately. Glass shows the drafting stage, elapsed time, and the last provider activity. Choose **Start a new project** to include scaffolding in the approved run. Review the draft, save it, then click **Launch team**. Follow exchanges in the communication map and open **Results** for the output.
+
+Use **Draft model** for the planner, or set **Model** on each agent or in **New agent**. Select a model listed by the provider or keep the default. Use **Write access** on a run to adjust a managed agent’s next invocation or to restart a standalone Codex task with a new sandbox.
 
 ### Native Windows
 
@@ -36,27 +37,6 @@ Each task has live reported activity, configured provider/MCP metadata, sampled 
 Read-only Codex tasks can overlap, up to the configured worker limit. Writers and all OpenCode jobs run exclusively in the workspace. OpenCode uses its own tool permissions; it does not acquire the Codex OS sandbox. No auto-approval/bypass flags are added. Headless tool approval requests may fail or reach the configured timeout; use the CLI's own interactive terminal for approval conversations.
 
 Choose **backtest-research** in the workflow selector to design an experiment, call your existing backtester, and review actual results. It is a role template, not a replacement trading engine or a prebuilt QTE integration. Supply your actual entry point, data and fixed evaluation protocol. See [Dashboard guide](docs/DASHBOARD.md) for the input/output contract and detailed usage.
-
-## Launch an older dashboard
-
-These standalone launchers are preserved in this workspace’s Git-ignored `dist/` directory. Run one command from the repository root. Each demo opens its own temporary project, and the separate ports let you compare versions side by side.
-
-| Dashboard | Launch command |
-|---|---|
-| Original light dashboard, base CLI (`ba44a01`) | `./dist/agentctl-base dashboard --demo --port 8769` |
-| Same light dashboard, with swarm support (`36af852`) | `./dist/agentctl-classic dashboard --demo --port 8768` |
-| Dark communication map | `./dist/agentctl-map dashboard --demo --port 8766` |
-| Dark map with animated pixel robots | `./dist/agentctl-robots dashboard --demo --port 8767` |
-
-The two dark designs were recovered from local development snapshots. Copy their launchers if you want those designs on another machine. For a committed version in a fresh clone, use a separate worktree. For example, the following launches the swarm build.
-
-~~~bash
-git worktree add --detach ../glass-agents-36af852 36af852
-cd ../glass-agents-36af852
-python3 -m agentctl dashboard --demo --port 8768
-~~~
-
-To preserve a future version, run `bash install.sh --output ./dist/agentctl-my-snapshot` from that version’s source and choose a distinct filename for each build.
 
 ## Add agents to any project
 
@@ -72,7 +52,9 @@ agentctl -C /path/to/your/project agents validate
 agentctl -C /path/to/your/project agents run "Complete this task and revise it using independent review."
 ~~~
 
-Configure provider authentication in the environment before running real SDK agents, for example ANTHROPIC_API_KEY. Review .agentctl/agents.json to set roles, per-agent backends/models, scopes, peers, typed project commands and required checks. Existing guidance and agent definitions are preserved. Python, JavaScript, mixed Codex/SDK and backtesting configurations are in examples.
+Configure provider authentication in the environment before running real SDK agents, for example ANTHROPIC_API_KEY. If agents.json defines project tools or MCP servers, approve them once per project with `agentctl agents trust` (or in Teams). A repository can ship agents.json, so Glass won't run its commands until you have reviewed them. Executable paths are set with `agentctl settings`, never in project files. Review .agentctl/agents.json to set roles, per-agent backends/models, scopes, peers, typed project commands and required checks. Existing guidance and agent definitions are preserved. Python, JavaScript, mixed Codex/SDK and backtesting configurations are in examples.
+
+To give your lead Ponytail, add `"skills": ["ponytail"]` to its declaration in `.agentctl/agents.json`, or select **Teams → Agent settings → Skills → ponytail**. You can also ask the drafter to “give the lead Ponytail” and review its selections before saving. Agents call `read_skill` on matching tasks. This works with Claude, GPT through Codex, and local Ollama roles. Use `/ponytail lite`, `/ponytail ultra`, or `/ponytail off` in the task to guide the agent. Full is the default.
 
 The controller runs **worker → command checks → reviewer → revision**, until accepted, rejected or bounded. Failed required checks cannot be overridden by a favorable reviewer response. The default skeleton has no command gates, so its initial acceptance is advisory review.
 
@@ -82,6 +64,10 @@ Talk to one agent directly, within limits you set:
 agentctl -C /path/to/your/project agents ask worker "Add CSV quoting" --in src/export
 agentctl -C /path/to/your/project agents ask reviewer "Explain the import pipeline" --read-only
 ~~~
+
+Glass ships Ponytail and 328 ECC skill IDs. Find them in **Teams → Agent settings → Skills** or run `agentctl agents skills`. For example, assign `"skills": ["python-patterns", "python-testing"]` to your worker. Glass serves the instructions and bundled references on demand across managed runtimes. External tools referenced by a skill need their own installation and permissions.
+
+325 ECC trees are bundled verbatim. The catalog labels Glass defensive editions of `security-bounty-hunter`, `security-scan`, and `web-perimeter-owasp-2025-audit`. To export a separate metadata proposal to another scaffold, see [Managed skills](docs/REFERENCE.md#managed-skills).
 
 ### Run a mixed-provider team
 
@@ -128,14 +114,25 @@ See [Portable agent loop guide](docs/AGENT_LOOPS.md) for single-agent tasks, swa
 Unzip this project and run from the extracted directory:
 
 ```bash
-bash install.sh
+bash install.sh --link
 export PATH="$HOME/.local/bin:$PATH"
 agentctl --help
 ```
 
-The installer creates a self-contained executable at `~/.local/bin/agentctl`. It does not require pip, sudo, or network access. Keep the source folder for its documentation and tests. To update an existing installation, run `bash install.sh --replace`. To uninstall the executable, delete `~/.local/bin/agentctl`; project records remain in their respective `.agentctl` directories.
+The installer creates `~/.local/bin/agentctl` without pip, sudo, or network access. The linked command follows this checkout and works from other project folders. If you move the checkout, run `bash install.sh --link --replace` from its new location. For a standalone snapshot, omit `--link` and use `--output` with a separate filename. Run `command -v agentctl` to see which command your shell uses.
 
 Codex and Ollama are separate runtimes; neither is bundled. You can use all context-preparation features without either runtime. For coding sessions, use your existing Codex installation and authentication.
+
+### Quick smoke check
+
+From the Glass checkout, verify the command and synthetic dashboard without contacting a model:
+
+```bash
+agentctl --help
+agentctl dashboard --demo --no-browser
+```
+
+The second command should report the local dashboard URL and keep running until you press Ctrl+C. Use `python3 -m unittest discover -s tests -v` for the full repository test suite.
 
 ## Your daily process
 
@@ -271,7 +268,7 @@ Planning is a transparent heuristic. A broad task with matches in multiple compo
 
 The scheduler validates the graph, allows up to two read-only hosted workers to overlap, and runs writing jobs exclusively. No readers overlap a writer. Failed dependencies block dependent jobs. Results passed to a later worker are concise excerpts with artifact paths rather than whole transcripts.
 
-In `team` graphs and the dashboard, writers share the project and are serialized. Only swarm workflows write concurrently, each candidate in a separate Git worktree; their results reach your checkout through an explicit integration step that refuses to run when the project changed. There is no automatic merging of several candidates together. `write_scope` is an instruction/audit boundary: changes outside it are detected after the run and reported, not automatically rolled back. Codex's sandbox is the execution boundary. Avoid editing the same source manually while a scripted team is running, since external changes can invalidate evidence.
+In `team` graphs and the dashboard, writers share the project and are serialized. Only swarm workflows write concurrently, each candidate in a separate Git worktree; their results reach your checkout through an explicit integration step that refuses to run when the project changed. There is no automatic merging of several candidates together. `write_scope` is an instruction/audit boundary: changes outside it, to files of any type, are detected after the run and reported, not automatically rolled back. Changes to agent configuration, Git configuration or Git hooks are always reported as violations. Codex's sandbox is the execution boundary. Avoid editing the same source manually while a scripted team is running, since external changes can invalidate evidence.
 
 ## Reusable workflow agents
 

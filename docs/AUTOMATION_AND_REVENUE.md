@@ -53,7 +53,7 @@ Charge separately for setup when appropriate, and price from measured effort and
 The supplied user-level systemd examples prepare a draft every Monday at 08:00 in the machine's local timezone. They are examples only; nothing is enabled by installing agentctl. First complete a successful manual run using your installed Codex version and account. Unattended runs cannot answer approval prompts.
 
 1. Edit `examples/agentctl-weekly-report.service`: replace `%h/client-project` with your project path in both places. The example assumes agentctl is installed at `~/.local/bin/agentctl`.
-2. Set `codex_bin` in the project's `.agentctl/config.toml` to the absolute Codex executable path if it is not on the service's PATH. Keep authentication available to the same Linux user.
+2. If Codex is not on the service's PATH, run `agentctl settings --codex-bin /absolute/path/to/codex` as the service user (executable paths are not read from project files). Keep authentication available to the same Linux user.
 3. Keep the brief and inputs current. The template has no download step; arrange an authorized input export separately.
 4. From the extracted source directory, install and test the unit:
 

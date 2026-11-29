@@ -64,6 +64,7 @@ def connection_info(root, backend, model=None, cfg=None):
         return info
     if backend == "claude-sdk":
         info.update(provider="Claude Agent SDK configured provider",
+                    model=model or os.environ.get("ANTHROPIC_MODEL") or "CLI default",
                     endpoint=public_url(os.environ.get("ANTHROPIC_BASE_URL")),
                     source="Managed agent definitions and SDK environment; per-agent models appear in Team")
         return info
@@ -126,6 +127,22 @@ def connection_info(root, backend, model=None, cfg=None):
             info["integrations"].append({"name": str(name), "endpoint": public_url(server.get("url")),
                                          "executable": executable, "state": "configured, not probed"})
     return info
+
+
+def agent_identity(root, cfg, agent):
+    backend = agent["backend"]
+    model = connection_info(root, backend, agent.get("model"), cfg)["model"]
+    return {"backend": backend, "model": model if isinstance(model, str) and model != "CLI default" else None}
+
+
+def lead_identity(root, cfg, definitions, workflow, override=None):
+    spec = definitions["workflows"][workflow]
+    lead = spec.get("agent") or spec.get("worker")
+    if lead:
+        agent = definitions["agents"][lead]
+        if override and agent["backend"] == "claude-sdk":
+            agent = dict(agent, model=override)
+        return {"name": lead, **agent_identity(root, cfg, agent)}
 
 
 def process_connections(pid):

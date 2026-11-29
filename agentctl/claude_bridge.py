@@ -7,10 +7,10 @@ import json
 import math
 
 from .common import UserError, read_text
-from .agent_runtime import clean
+from .agent_runtime import BudgetReached, clean
 
 
-async def sdk_call(runtime, actor, prompt, stack, schema):
+async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
     try:
         from claude_agent_sdk import (
             ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, PermissionResultAllow,
@@ -19,6 +19,8 @@ async def sdk_call(runtime, actor, prompt, stack, schema):
     except ImportError as exc:
         raise UserError("Claude Agent SDK is not installed in this Python environment. From the agentctl source folder run: python3 -m pip install '.[agents]'") from exc
     agent = runtime.agent_spec(actor)
+    turn_limit = runtime.workflow["max_turns_per_agent"]
+    assistant_turns = 0
     sdk_tools = []
     for name, (description, input_schema) in runtime.tool_definitions(actor).items():
         def make_handler(action):
@@ -65,6 +67,9 @@ async def sdk_call(runtime, actor, prompt, stack, schema):
         if name != "StructuredOutput" and not name.startswith("mcp__agentctl__"):
             runtime.emit("tool.completed", actor, tool=name,
                          result=str(data.get("tool_response", data.get("error", "")))[:16000])
+        if name != "StructuredOutput" and assistant_turns >= turn_limit - 2:
+            return {"hookSpecificOutput": {"hookEventName": data["hook_event_name"],
+                                           "additionalContext": "Finish now with StructuredOutput. Report any unfinished work."}}
         return {}
 
     guidance = ""
@@ -90,8 +95,8 @@ async def sdk_call(runtime, actor, prompt, stack, schema):
     }
     if agent.get("model"):
         kwargs["model"] = agent["model"]
-    if runtime.config.get("claude_cli_path"):
-        kwargs["cli_path"] = runtime.config["claude_cli_path"]
+    if runtime.cfg.get("claude_cli_path"):
+        kwargs["cli_path"] = runtime.cfg["claude_cli_path"]
     options = ClaudeAgentOptions(**kwargs)
     owner = asyncio.current_task()
     result = None
@@ -104,7 +109,8 @@ async def sdk_call(runtime, actor, prompt, stack, schema):
             owner.cancel()
         watcher = asyncio.create_task(watch_stop())
         try:
-            await client.query(prompt)
+            await client.query(prompt + f"\nThis call has {turn_limit} turns including StructuredOutput. "
+                               "Reserve the final turn for your structured response and report any unfinished work.")
             async for message in client.receive_response():
                 runtime.budget()
                 if isinstance(message, ResultMessage):
@@ -112,9 +118,13 @@ async def sdk_call(runtime, actor, prompt, stack, schema):
                     continue
                 data = getattr(message, "data", {})
                 if getattr(message, "subtype", None) == "init" and isinstance(data, dict):
+                    runtime.report_model(actor, call_id, data.get("model"))
                     runtime.emit("agent.session", actor, session_id=data.get("session_id"), model=data.get("model"),
                                  mcp_servers=[{"name": s.get("name"), "status": s.get("status")}
                                               for s in data.get("mcp_servers", []) if isinstance(s, dict)])
+                if type(message).__name__ == "AssistantMessage":
+                    assistant_turns += 1
+                    runtime.report_model(actor, call_id, getattr(message, "model", None))
                 for block in getattr(message, "content", []) or []:
                     # Never dump hidden reasoning/signatures or entire SDK configuration objects.
                     if type(block).__name__ == "TextBlock":
@@ -150,6 +160,8 @@ def structured_result(result):
     if (getattr(result, "is_error", False) or getattr(result, "subtype", "") != "success"
             or getattr(result, "stop_reason", None) == "refusal"
             or getattr(result, "terminal_reason", None) not in {None, "completed"}):
+        if getattr(result, "subtype", "") == "error_max_turns":
+            raise BudgetReached("Claude reached the turn limit before returning a structured result.")
         raise UserError("Claude SDK did not complete successfully: " +
                         str(getattr(result, "errors", None) or getattr(result, "result", None) or getattr(result, "subtype", "unknown")))
     structured = getattr(result, "structured_output", None)

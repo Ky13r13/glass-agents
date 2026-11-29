@@ -1,8 +1,9 @@
 """Validated project configuration edits for the local Team Builder."""
 import json
 
-from .agent_config import MAX_MANAGED_AGENTS, config_path, valid_name, validate_config
+from .agent_config import MAX_MANAGED_AGENTS, config_path, valid_name, validate_config, workflow_members
 from .common import UserError, digest, state_dir, write_json, write_text
+from .skills import CATALOG
 
 
 EDITABLE = ("backend", "model", "instructions", "write_scope", "peers")
@@ -20,12 +21,17 @@ def read_team_config(root):
 
 def team_state(root):
     config, revision = read_team_config(root)
+    from .trust import trust_status
+    trust = trust_status(root, config)
     return {
         "revision": revision,
+        "trust": {key: trust[key] for key in ("required", "trusted", "sha256", "description")},
         "max_agents": MAX_MANAGED_AGENTS,
-        "agents": [{"name": name, **{field: agent.get(field) for field in EDITABLE}}
+        "available_skills": CATALOG,
+        "available_tools": {name: spec["description"] for name, spec in config["tools"].items()},
+        "agents": [{"name": name, "skills": agent["skills"], "project_tools": agent["project_tools"], **{field: agent.get(field) for field in EDITABLE}}
                    for name, agent in config["agents"].items()],
-        "workflows": {name: {key: spec[key] for key in ("type", "agent", "worker", "reviewer") if key in spec}
+        "workflows": {name: {"members": workflow_members(config, name), **{key: spec[key] for key in ("type", "agent", "worker", "reviewer") if key in spec}}
                       for name, spec in config["workflows"].items()},
     }
 
@@ -47,6 +53,9 @@ def save_team(root, body):
             raise UserError("Agents need unique names beginning with a letter.")
         agent = config["agents"].get(row["name"], {}).copy()
         agent.update({field: row[field] for field in EDITABLE})
+        for field in ("skills", "project_tools"):
+            if field in row:
+                agent[field] = row[field]
         agents[row["name"]] = agent
     config["agents"] = agents
     workflow_definition = {key: value for key, value in previous.items()

@@ -453,3 +453,17 @@ dialog { background: var(--panel); border-color: var(--line-2); border-radius: 4
   .team-roster { max-height: 210px; }
   .nav { flex-wrap: wrap; }
 }
+
+.role-resources { border-bottom: 1px solid var(--line); padding: 8px 0; }
+.role-resources summary { cursor: pointer; font-weight: 600; }
+.role-resources summary span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.role-resources[open] summary { margin-bottom: 8px; }
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .team-agent:hover, .button.secondary:hover:not(:disabled) {
+    background-image: radial-gradient(ellipse 85px 48px at var(--reveal-x, 50%) var(--reveal-y, 50%), rgba(123, 181, 255, .22), transparent);
+  }
+}
+
+.trust-panel { border-color: #d9a441; margin-bottom: 16px; }
+.trust-list { white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; font-size: 12px; padding: 10px; border-radius: 8px; background: rgba(0, 0, 0, .25); }

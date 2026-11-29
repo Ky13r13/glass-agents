@@ -19,7 +19,8 @@ from .project import changed_since, guidance_sources, redact, snapshot
 from .adapters import opencode_command, provider_argv
 
 
-def stream_process(argv, cwd, input_path, folder, timeout, consume, stop=None, env=None, on_start=None, termination_grace=3):
+def stream_process(argv, cwd, input_path, folder, timeout, consume, stop=None, env=None, on_start=None,
+                   termination_grace=3, *, input_data=None):
     """Drain both pipes without blocking deadlines on readline or large output."""
     stop = stop or threading.Event()
     if stop.is_set():
@@ -33,12 +34,23 @@ def stream_process(argv, cwd, input_path, folder, timeout, consume, stop=None, e
             raise UserError(f"Run exceeded the {timeout}s time limit.")
 
     try:
-        with (open(input_path, "rb") as prompt, open(folder / "events.jsonl", "wb") as output,
+        source = open(input_path, "rb") if input_data is None else contextlib.nullcontext(subprocess.PIPE)
+        with (source as prompt, open(folder / "events.jsonl", "wb") as output,
               open(folder / "stderr.log", "wb") as errors,
               managed_process(argv, cwd=cwd, stdin=prompt, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               env=env) as (proc, terminate)):
             pending = b""
+            sender, send_errors = None, []
             try:
+                if input_data is not None:
+                    def send_input():
+                        try:
+                            with proc.stdin as handle:
+                                handle.write(input_data)
+                        except OSError as exc:
+                            send_errors.append(exc)
+                    sender = threading.Thread(target=send_input, name="agentctl-stdin", daemon=True)
+                    sender.start()
                 if on_start:
                     on_start(proc.pid)
                 with contextlib.closing(pipe_chunks(proc, check)) as chunks:
@@ -62,10 +74,17 @@ def stream_process(argv, cwd, input_path, folder, timeout, consume, stop=None, e
                 while (rc := proc.poll()) is None:
                     check()
                     stop.wait(0.2)
+                if sender:
+                    sender.join(timeout=3)
+                    if send_errors and rc == 0:
+                        raise send_errors[0]
                 return rc
             except BaseException:
                 terminate(termination_grace)
                 raise
+            finally:
+                if sender and sender.is_alive():
+                    sender.join(timeout=3)
     except OSError as exc:
         raise UserError(f"Could not run {argv[0]}: {exc}") from exc
 
@@ -108,7 +127,7 @@ def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", 
     return record
 
 
-def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observer=None):
+def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observer=None, *, operator_access=None):
     folder = Path(record["folder"])
     expected_root = state_dir(root).resolve()
     if not folder.resolve().is_relative_to(expected_root):
@@ -193,12 +212,17 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
                 ident = event.get("call_id")
                 if isinstance(ident, str):
                     activity = record.setdefault("agent_activity", {}).setdefault(ident, {"name": actor})
-                    activity.update({k: event[k] for k in ("backend", "model", "parent", "started", "finished", "error", "task") if k in event})
+                    activity.update({k: event[k] for k in ("backend", "model", "parent", "started", "finished",
+                                                           "error", "task", "write_scope") if k in event})
                     activity["status"] = {"agentctl.agent.started": "running", "agentctl.agent.completed": "completed",
                                           "agentctl.agent.failed": "failed"}[kind]
                     activity["started" if kind == "agentctl.agent.started" else "finished"] = event.get("time")
             elif kind == "agentctl.agent.session":
                 record.setdefault("agent_sessions", {})[actor] = event.get("session_id")
+            elif kind == "agentctl.agent.model":
+                activity = record.get("agent_activity", {}).get(event.get("call_id"))
+                if activity and activity["name"] == actor:
+                    activity["reported_model"] = event["model"]
             elif kind == "agentctl.loop.finished":
                 record.update(loop_outcome=event.get("outcome"), loop_iteration=event.get("iteration"),
                               reported_cost_usd=event.get("reported_cost_usd"))
@@ -210,6 +234,16 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
                 print(safe_terminal(f"[{actor}] {kind.removeprefix('agentctl.')} " + str(detail)[:200]), flush=True)
             notify(event)
             return
+        model = None
+        if backend in {"codex", "codex-local"} and kind in {"thread.started", "turn.started", "turn.completed"}:
+            model = event.get("model")
+            if not model and not record.get("reported_model"):
+                from .codex_session import thread_model
+                model = thread_model(event.get("thread_id") or record.get("thread_id"), record["started"])
+        elif backend == "local" and kind == "local.response":
+            model = event.get("response", {}).get("model")
+        if isinstance(model, str) and model.strip() and len(model) <= 200:
+            record["reported_model"] = model
         if backend == "opencode":
             record["thread_id"] = event.get("sessionID", record.get("thread_id"))
             part = event.get("part", {})
@@ -283,13 +317,17 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         notify(event)
 
     try:
+        input_data = None
         if backend == "claude-sdk":
             request_path = folder / "feedback-request.json"
             agents = json.loads(read_text(folder / "agents-config.json"))
             timeout = agents["workflows"][record["agent_workflow"]]["timeout_seconds"]
-            write_json(request_path, {"root": str(root), "folder": str(folder), "config": cfg, "agents": agents,
-                                      "workflow": record["agent_workflow"], "goal": record["goal"],
-                                      "context": read_text(packet), "demo": record.get("loop_demo", False)})
+            request = {"root": str(root), "folder": str(folder), "config": cfg, "agents": agents,
+                       "workflow": record["agent_workflow"], "goal": record["goal"],
+                       "context": read_text(packet), "demo": record.get("loop_demo", False)}
+            write_json(request_path, request)
+            if operator_access:
+                input_data = json.dumps(dict(request, operator_access=operator_access)).encode("utf-8")
             cmd = [sys.executable, "-m", "agentctl.feedback_worker"]
             env = dict(os.environ, PYTHONUTF8="1")
             package_path = str(Path(__file__).parent.parent)
@@ -320,7 +358,7 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         notify()
         with local_lock() if backend in {"local", "codex-local"} else contextlib.nullcontext():
             rc = stream_process(cmd, root, input_path, folder, timeout + 10 if backend == "claude-sdk" else cfg["timeout_seconds"],
-                                consume, stop, env, started, 8 if backend == "claude-sdk" else 3)
+                                consume, stop, env, started, 8 if backend == "claude-sdk" else 3, input_data=input_data)
         record["exit_code"] = rc
         record["status"] = "completed" if rc == 0 and seen_completed and not seen_failed else "failed"
         if record["status"] == "failed" and not record.get("provider_error"):
@@ -344,6 +382,13 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
             record.update(status="scope_violation", out_of_scope=out_of_scope)
         if record["permission"] == "read-only" and changed:
             record.update(status="scope_violation", error="Observed source changes during a read-only run; inspect concurrent user activity or provider behavior.")
+        protected = record["changes"].get("protected", [])
+        if protected:
+            # Agent configuration, Git configuration and hooks decide what later runs execute.
+            # No write scope covers them; the changes are kept for review, not rolled back.
+            record.update(status="scope_violation", protected_changes=protected,
+                          error="Protected files changed during this run: " + ", ".join(protected[:10]) +
+                                ". These control what Glass or Git executes. Review them before running agents again.")
         store.save(record)
         if observer:
             observer(record, {"type": "process.finished", "status": record["status"]})

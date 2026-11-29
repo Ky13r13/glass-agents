@@ -35,6 +35,10 @@ def parser():
     scan = sub.add_parser("inspect", help="Inspect project files and recommend helpers without model calls.")
     scan.add_argument("--json", action="store_true")
     sub.add_parser("doctor", help="Report hardware, Codex, and Ollama diagnostics.")
+    st = sub.add_parser("settings", help="Show or set user-level executable paths (kept outside every project).")
+    st.add_argument("--codex-bin", help="Codex command name on PATH, or an absolute path.")
+    st.add_argument("--opencode-bin", help="OpenCode command name on PATH, or an absolute path.")
+    st.add_argument("--claude-cli-path", help="Claude Code CLI absolute path for the Claude Agent SDK. Use '' to clear.")
     for name in ["start", "context"]:
         s = sub.add_parser(name, help="Start a task." if name == "start" else "Prepare a context packet without calling a model.")
         s.add_argument("goal")
@@ -121,6 +125,11 @@ def interactive(root, cfg, record):
     finally:
         record["after"] = snapshot(root, cfg)
         record["changes"] = changed_since(record["before"], record["after"])
+        if record["changes"].get("protected"):
+            record["protected_changes"] = record["changes"]["protected"]
+            print(safe_terminal("WARNING: protected files changed during this session (agent/Git configuration or hooks): "
+                                + ", ".join(record["protected_changes"][:10]) + ". Review them before running agents again."),
+                  file=sys.stderr, flush=True)
         record["finished"] = now()
         record["answer_excerpt"] = "Interactive Codex session ended. agentctl cannot observe its final answer, usage, or tests; record your own notes and run agentctl verify."
         Store(root).save(record)
@@ -133,6 +142,17 @@ def print_json(value):
 
 
 def dispatch(args):
+    if args.command == "settings":
+        # Needs no project, so it still works when a project config is being migrated.
+        from .common import DEFAULTS, load_user_config, save_user_settings, user_config_path
+        updates = {key: value for key, value in (("codex_bin", args.codex_bin), ("opencode_bin", args.opencode_bin),
+                                                 ("claude_cli_path", args.claude_cli_path)) if value is not None}
+        values = save_user_settings(updates) if updates else load_user_config()
+        print_json({"path": str(user_config_path()),
+                    "codex_bin": values.get("codex_bin", DEFAULTS["codex_bin"]),
+                    "opencode_bin": values.get("opencode_bin", DEFAULTS["opencode_bin"]),
+                    "claude_cli_path": values.get("claude_cli_path")})
+        return 0
     root = project_root(args.path if args.command == "init" and args.path else args.directory)
     if args.command == "agents" and args.agents_command == "init":
         root = Path(args.directory).expanduser().resolve()

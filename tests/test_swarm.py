@@ -113,11 +113,13 @@ class SwarmValidation(SwarmWorkspace):
 
     def test_cli_replicas_and_rounds_override_only_swarm_workflows(self):
         write_json(self.root / ".agentctl/agents.json", swarm_config())
+        self.approve_commands()
         record = prepare_feedback(self.root, self.cfg, "goal", replicas=3, rounds=5)
         frozen = json.loads(Path(record["folder"], "agents-config.json").read_text())
         self.assertEqual((frozen["workflows"]["default"]["replicas"], frozen["workflows"]["default"]["max_rounds"]), (3, 5))
         self.assertEqual(record["workflow_type"], "swarm")
         write_json(self.root / ".agentctl/agents.json", starter_config())
+        self.approve_commands()
         with self.assertRaisesRegex(UserError, "swarm"):
             prepare_feedback(self.root, self.cfg, "goal", replicas=3)
 
@@ -221,6 +223,7 @@ class SwarmRuns(SwarmWorkspace):
 class SwarmCommands(SwarmWorkspace):
     def finished_swarm(self, contents, **workflow):
         write_json(self.root / ".agentctl/agents.json", swarm_config(**workflow))
+        self.approve_commands()
         record = prepare_feedback(self.root, self.cfg, "Improve the CSV export")
         config = json.loads(Path(record["folder"], "agents-config.json").read_text())
         rt = SwarmRuntime(self.root, self.cfg, record["folder"], validate_config(config), "default", record["goal"],
@@ -320,6 +323,7 @@ class AskAgent(SwarmWorkspace):
         config = self.base_config()
         config["agents"]["coder"] = {"backend": "codex", "write_scope": ["src/**"], "instructions": "Code."}
         write_json(self.root / ".agentctl/agents.json", config)
+        self.approve_commands()
         record = prepare_feedback(self.root, self.cfg, "Inspect the export", ask={"agent": "coder", "read_only": True})
         record = execute_run(self.root, self.cfg, record, quiet=True)
         self.assertEqual((record["status"], record["loop_outcome"]), ("completed", "completed"), record.get("error"))
@@ -329,6 +333,7 @@ class AskAgent(SwarmWorkspace):
 
     def test_cli_ask_prepares_without_launching_and_rejects_missing_folders(self):
         write_json(self.root / ".agentctl/agents.json", self.base_config())
+        self.approve_commands()
         rc, out, err = self.cli("agents", "ask", "worker", "Tidy the export", "--in", "src", "--prepare-only")
         self.assertEqual(rc, 0, err)
         record = Store(self.root).get()
@@ -357,6 +362,7 @@ class DashboardFlow(SwarmWorkspace):
     def test_dashboard_events_expose_flow_and_controller_timestamps(self):
         from agentctl.dashboard import Dashboard
         write_json(self.root / ".agentctl/agents.json", swarm_config())
+        self.approve_commands()
         record = prepare_feedback(self.root, self.cfg, "Improve the CSV export")
         events = [{"type": "agentctl.candidate.created", "actor": "swarm", "slot": "a", "agent": "a", "time": "2026-11-22T01:02:03+00:00"},
                   {"type": "agentctl.agent.started", "actor": "a.critic", "candidate": "a", "agent": "critic", "backend": "claude-sdk",

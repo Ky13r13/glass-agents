@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from .common import UserError, digest, is_link, read_text, state_dir, write_json
+from .skills import validate_names
 
 NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,39}")
 BACKENDS = {"claude-sdk", "codex", "opencode", "local", "codex-local"}
@@ -35,11 +36,11 @@ def starter_config():
         "version": 1,
         "agents": {
             "worker": {"backend": "claude-sdk", "instructions": "Complete the operator's task in the existing project. Reuse existing code. Use project tools and ask advisor for focused help when useful. Respond to review feedback with a focused revision. Preserve unrelated files and project guidance.",
-                       "write_scope": ["**"], "peers": ["advisor"], "project_tools": []},
+                       "write_scope": ["**"], "peers": ["advisor"], "project_tools": [], "skills": ["ponytail"]},
             "reviewer": {"backend": "claude-sdk", "instructions": "Independently inspect the worker's result against the operator's task and actual project evidence. Return accept, revise, or reject with concrete feedback. Do not claim checks ran without tool evidence.",
-                         "write_scope": [], "peers": [], "project_tools": []},
+                         "write_scope": [], "peers": [], "project_tools": [], "skills": ["ponytail"]},
             "advisor": {"backend": "claude-sdk", "instructions": "Inspect the requested narrow question and return concise evidence, file paths and uncertainties. Do not edit files.",
-                        "write_scope": [], "peers": [], "project_tools": []},
+                        "write_scope": [], "peers": [], "project_tools": [], "skills": ["ponytail"]},
         },
         "tools": {},
         "mcp_servers": {},
@@ -108,8 +109,11 @@ def validate_config(supplied):
     servers = config.setdefault("mcp_servers", {})
     if not isinstance(servers, dict) or not all(valid_name(n) and n != "agentctl" for n in servers):
         raise UserError("MCP servers need valid names; agentctl is reserved.")
-    if "claude_cli_path" in config and (not isinstance(config["claude_cli_path"], str) or not config["claude_cli_path"]):
-        raise UserError("claude_cli_path must be an executable path.")
+    if "claude_cli_path" in config:
+        from .common import user_config_path
+        raise UserError("claude_cli_path is no longer read from agents.json: a project file must not choose which program "
+                        "Glass runs. Remove it and run `agentctl settings --claude-cli-path PATH` "
+                        f"(saved in {user_config_path()}).")
     for name, spec in servers.items():
         if not isinstance(spec, dict) or spec.get("type") not in {"stdio", "http", "sse"}:
             raise UserError(f"MCP server {name} needs type stdio, http, or sse.")
@@ -151,15 +155,17 @@ def validate_config(supplied):
         agent.setdefault("project_tools", [])
         agent.setdefault("mcp_servers", [])
         agent.setdefault("mcp_tools", [])
+        agent.setdefault("skills", [])
         if agent["backend"] not in BACKENDS:
             raise UserError(f"Unknown backend for {name}.")
         if not isinstance(agent.get("instructions"), str) or not agent["instructions"].strip() or len(agent["instructions"]) > 12000:
             raise UserError(f"Agent {name} needs instructions of at most 12000 characters.")
         if agent.get("model") is not None and not isinstance(agent["model"], str):
             raise UserError(f"Agent {name} model must be a string.")
-        for field in ("write_scope", "peers", "project_tools", "mcp_servers", "mcp_tools"):
+        for field in ("write_scope", "peers", "project_tools", "mcp_servers", "mcp_tools", "skills"):
             if not isinstance(agent[field], list) or not all(isinstance(s, str) for s in agent[field]):
                 raise UserError(f"Agent {name} {field} must be a string array.")
+        validate_names(agent["skills"])
         for scope in agent["write_scope"]:
             if not scope or Path(scope).is_absolute() or ".." in Path(scope).parts:
                 raise UserError(f"Agent {name} write scopes must be relative project paths or globs.")
@@ -337,10 +343,31 @@ def run_succeeded(record, interactive_ok=False):
     return record["backend"] != "claude-sdk" or record.get("loop_outcome") in {"accepted", "completed"}
 
 
+def workflow_members(config, name):
+    workflow = config["workflows"][name]
+    if workflow["type"] == "swarm":
+        pending = workflow["candidates"] + workflow["critics"]
+    elif workflow["type"] == "single":
+        pending = [workflow["agent"]]
+    else:
+        pending = [workflow["worker"], workflow["reviewer"]]
+    members = set()
+    while pending:
+        agent = pending.pop()
+        if agent not in members:
+            members.add(agent)
+            pending.extend(config["agents"][agent]["peers"])
+    return [agent for agent in config["agents"] if agent in members]
+
+
 def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=(), demo=False, carry="", extra="", parent=None, model=None, budget=None,
                      ask=None, replicas=None, rounds=None):
     from .runner import prepare_run
     config, source = load_agents(root, path)
+    if not demo:
+        # Project tools and MCP servers run only after the operator approved this exact set.
+        from .trust import require_trust
+        require_trust(root, config)
     if ask:
         config = ask_config(config, limits_from=workflow, **ask)
         workflow = "agentctl-ask"
@@ -356,6 +383,8 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
             spec["max_rounds"] = rounds
             spec["stable_rounds"] = min(spec["stable_rounds"], rounds)
         config = validate_config(config)
+    config["agents"] = {name: config["agents"][name] for name in workflow_members(config, workflow)}
+    config["workflows"] = {workflow: config["workflows"][workflow]}
     if model:
         for agent in config["agents"].values():
             if agent["backend"] == "claude-sdk":
@@ -363,10 +392,11 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
     record = prepare_run(root, cfg, goal, "claude-sdk", "workspace-write", includes=includes,
                          carry=carry, extra=extra, parent=parent, model=model, budget=budget)
     frozen = Path(record["folder"]) / "agents-config.json"
+    from .adapters import lead_identity
     write_json(frozen, config)
     record.update(agent_workflow=workflow, workflow_type=config["workflows"][workflow]["type"], agents_config_source=str(source),
                   agents_config_sha256=digest(read_text(source)), frozen_agents_sha256=digest(read_text(frozen)),
-                  agent_names=list(config["agents"]), loop_demo=demo)
+                  agent_names=list(config["agents"]), lead=lead_identity(root, cfg, config, workflow), loop_demo=demo)
     from .common import Store
     Store(root).save(record)
     return record

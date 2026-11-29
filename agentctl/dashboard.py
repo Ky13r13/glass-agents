@@ -20,12 +20,15 @@ import webbrowser
 
 from . import __version__
 from .adapters import connection_info, event_summary, process_connections, provider_argv
-from .common import Store, UserError, load_config, lock, new_id, now, read_text, run_command, state_dir, write_json
+from .common import (Store, UserError, executable_setting, load_config, lock, new_id, now, read_text, run_command,
+                     safe_terminal, save_user_settings, state_dir, user_config_path, write_json)
 from .dashboard_teams import read_team_config, save_team, team_state
 from .draft_session import DraftSession
 from .project import initialize, inventory, redact, report
+from .model_catalog import model_choices
 from .processes import native_argv, split_command
 from .runner import execute_run, prepare_run, verify
+from .run_access import validate_agent_access, write_scopes
 from .team_draft import draft_team
 from .workflows import catalog, compile_workflow
 
@@ -52,6 +55,7 @@ class Dashboard:
         self.closed = threading.Event()
         self.wake = threading.Event()
         self.active = {}
+        self.access_port = None
         self.verifying = False
         self.verify_stop = threading.Event()
         self.verify_thread = None
@@ -61,12 +65,16 @@ class Dashboard:
         self.jobs = []
         self.lease = None
         if self.settings_path.exists() and not demo:
-            saved = json.loads(read_text(self.settings_path))
-            if not isinstance(saved, dict):
-                raise UserError("Invalid dashboard connection settings.")
-            for key in self.settings:
-                if key in saved:
-                    self.settings[key] = bounded_text(saved[key], key, 1000)
+            # Executable paths are no longer read from the project: a repository could ship this file.
+            try:
+                saved = json.loads(read_text(self.settings_path))
+            except ValueError:
+                saved = {}
+            ignored = {k: v for k, v in saved.items() if k in self.settings and v != self.settings[k]} if isinstance(saved, dict) else {}
+            if ignored:
+                print(safe_terminal(f"Ignored executable paths in {self.settings_path}: {', '.join(ignored)}. "
+                                    f"Glass now keeps them in {user_config_path()}; set them again under Connections "
+                                    "if you trust them."), file=sys.stderr, flush=True)
         self.instance_lease = lock(state_dir(self.root) / "dashboard.lock")
         self.instance_lease.__enter__()
         try:
@@ -102,7 +110,13 @@ class Dashboard:
     def config(self):
         return dict(self.cfg, **self.settings)
 
-    def enqueue(self, spec, *, team_revision=None):
+    def models(self, backend):
+        if self.demo:
+            raise UserError("The demo has no connected models.")
+        cli_path = self.config().get("claude_cli_path") if backend == "claude-sdk" else None
+        return model_choices(backend, self.config(), cli_path)
+
+    def enqueue(self, spec, *, team_revision=None, wait_for_stop=None):
         if not isinstance(spec, dict):
             raise UserError("Expected a task object.")
         goal = bounded_text(spec.get("goal"), "Task")
@@ -122,6 +136,9 @@ class Dashboard:
             definitions, _ = load_agents(self.root)
             if agent_workflow not in definitions["workflows"]:
                 raise UserError("Unknown managed feedback workflow.")
+            if not self.demo:
+                from .trust import require_trust
+                require_trust(self.root, definitions)
         if backend in {"local", "codex-local"} and permission != "read-only":
             raise UserError("Local backends are read-only.")
         model = bounded_text(spec.get("model") or "", "Model", 200, empty=True) or None
@@ -153,6 +170,11 @@ class Dashboard:
                    "status": "queued", "connection": connection_info(self.root, backend, model, self.config())}
             if team_revision is not None:
                 job["team_revision"] = team_revision
+            if backend == "claude-sdk":
+                from .adapters import lead_identity
+                job["lead"] = lead_identity(self.root, self.config(), definitions, agent_workflow, model)
+            if wait_for_stop is not None:
+                job["wait_for_stop"] = wait_for_stop
             self.jobs.append(job)
             self.persist()
             self.wake.set()
@@ -231,6 +253,8 @@ class Dashboard:
                 for job in self.jobs:
                     if job["status"] != "queued":
                         continue
+                    if job.get("wait_for_stop") in self.active:
+                        continue
                     deps = [statuses[x] for x in job["depends_on"]]
                     if any(s in TERMINAL - {"completed"} for s in deps):
                         job.update(status="blocked", finished=now(), error="A dependency did not complete.")
@@ -268,6 +292,7 @@ class Dashboard:
                     self.lease = None
     def work(self, job, stop):
         rec = None
+        operator_access = None
         try:
             cfg = self.config()
             carry, dependencies, parent_run = "", [], None
@@ -299,8 +324,15 @@ class Dashboard:
             with self.guard:
                 job.update(run_id=rec["id"], status="stopping" if stop.is_set() else "running")
                 job["connection"] = connection_info(self.root, job["backend"], job["model"], cfg)
+                if self.access_port and rec.get("workflow_type") in {"single", "feedback"}:
+                    operator_access = {"id": job["id"], "port": self.access_port, "token": secrets.token_urlsafe(32)}
+                    self.active[job["id"]]["access"] = {
+                        "token": operator_access["token"], "scopes": {},
+                        "config": json.loads(read_text(Path(rec["folder"]) / "agents-config.json")),
+                        "workflow": rec["agent_workflow"],
+                    }
                 self.persist()
-            execute_run(self.root, cfg, rec, stop=stop, quiet=True, observer=self.observed)
+            execute_run(self.root, cfg, rec, stop=stop, quiet=True, observer=self.observed, operator_access=operator_access)
             with self.guard:
                 job.update(status=rec["status"], finished=now())
                 if rec.get("error"):
@@ -329,12 +361,11 @@ class Dashboard:
         with self.guard:
             if self.active:
                 raise UserError("Wait for active tasks to finish before changing connections.")
-            updated = dict(self.settings)
-            for key in ("codex_bin", "opencode_bin"):
-                if key in supplied:
-                    updated[key] = bounded_text(supplied[key], key, 1000)
-            self.settings = updated
-            write_json(self.settings_path, self.settings)
+            changes = {key: executable_setting(key, bounded_text(supplied[key], key, 1000))
+                       for key in ("codex_bin", "opencode_bin") if key in supplied}
+            # Saved per user, outside the project, so a repository cannot choose what Glass runs.
+            save_user_settings(changes)
+            self.settings = dict(self.settings, **changes)
         return self.settings
 
     def probe(self, backend):
@@ -377,7 +408,8 @@ class Dashboard:
                 job["run"] = {k: rec.get(k) for k in ("id", "status", "pid", "usage", "reported_cost_usd", "elapsed_seconds",
                                                      "answer_excerpt", "commands_observed", "changes", "checks", "manifest",
                                                      "error", "provider_error", "argv", "thread_id", "folder",
-                                                     "agent_activity", "agent_sessions", "loop_outcome", "loop_iteration", "workflow_type")}
+                                                     "agent_activity", "agent_sessions", "loop_outcome", "loop_iteration", "workflow_type",
+                                                     "lead", "reported_model")}
                 job["run"]["agent_names"] = rec.get("agent_names", [])
                 job["sockets"] = process_connections(rec.get("pid")) if job["status"] in ACTIVE else []
         history = [{k: r.get(k) for k in ("id", "goal", "created", "backend", "status", "usage", "folder")}
@@ -416,6 +448,18 @@ class Dashboard:
             with lock(state_dir(self.root) / "operation.lock"):
                 return save_team(self.root, body)
 
+    def trust_team(self, body):
+        if self.demo:
+            raise UserError("Open a project dashboard to approve project commands.")
+        from .trust import grant_trust
+        expected = body.get("sha256")
+        if not isinstance(expected, str) or not expected:
+            raise UserError("Review the listed commands, then approve them.")
+        with self.guard:
+            config, _ = read_team_config(self.root)
+            grant_trust(self.root, config, expected)
+        return team_state(self.root)
+
     def launch_team(self, body):
         if self.demo:
             raise UserError("Open a project dashboard to launch a team.")
@@ -432,6 +476,7 @@ class Dashboard:
 
     def draft_team(self, body, *, stop=None, progress=None):
         goal = bounded_text(body.get("goal"), "Task")
+        model = bounded_text(body.get("model") or "", "Draft model", 200, empty=True) or None
         if self.demo:
             raise UserError("Open a project dashboard to use the AI planner.")
         if not self.draft_guard.acquire(blocking=False):
@@ -440,7 +485,7 @@ class Dashboard:
             config, revision = read_team_config(self.root)
             result = draft_team(goal, body.get("mode"), body.get("backends"), config, self.config(),
                                 stop if stop is not None else self.closed, provider=body.get("provider", "codex"),
-                                progress=progress)
+                                model=model, progress=progress)
             return dict(result, revision=revision)
         finally:
             self.draft_guard.release()
@@ -452,6 +497,54 @@ class Dashboard:
             raise UserError("Messages require a managed agent workflow.")
         result = send_mail(record["folder"], record["agent_names"], "operator", recipient, message)
         return {"queued": result, "delivery": "Next message-tool read or agent invocation; no interruption."}
+
+    def run_access(self, ident, update=None):
+        with self.guard:
+            job = self.find(ident)
+            status = job["status"]
+            if status not in {"queued", "preparing", "running"}:
+                raise UserError("This task is no longer queued or running.")
+            access = self.active.get(ident, {}).get("access")
+            if access and status == "running":
+                config, workflow = access["config"], access["workflow"]
+                if update is not None:
+                    actor = bounded_text(update.get("agent"), "Agent", 40)
+                    scopes = write_scopes(update.get("scope"))
+                    validate_agent_access(config, workflow, actor, scopes)
+                    access["scopes"][actor] = scopes
+                    return {"message": "Write access updated for the agent’s next invocation."}
+                reviewer = config["workflows"][workflow].get("reviewer")
+                return {"kind": "managed", "agents": [
+                    {"name": name, "scope": access["scopes"].get(name, agent["write_scope"])}
+                    for name, agent in config["agents"].items()
+                    if agent["backend"] in {"codex", "claude-sdk"} and name != reviewer]}
+            if job["backend"] != "codex":
+                raise UserError("Write access changes are available for Codex runs and active managed feedback or single-agent runs.")
+            if update is None:
+                return {"kind": "queued" if status == "queued" else "restart",
+                        "scope": (job.get("write_scope") or ["**"]) if job["permission"] == "workspace-write" else []}
+            scopes = write_scopes(update.get("scope"))
+            permission = "workspace-write" if scopes else "read-only"
+            if status == "queued":
+                job.update(permission=permission, write_scope=scopes)
+                self.persist()
+                self.wake.set()
+                return {"message": "Write access updated for the queued task."}
+            if update.get("restart") is not True:
+                raise UserError("This task started. Confirm stopping and rerunning it to change access.")
+            if any(other["status"] == "queued" and ident in other["depends_on"] for other in self.jobs):
+                raise UserError("This run has queued dependents. Adjust their workflow before restarting it.")
+            result = self.enqueue(dict(job, permission=permission, write_scope=scopes, parent=ident),
+                                  wait_for_stop=ident)
+            self.cancel(ident)
+            return {"message": "Stopping the current run and queuing it with updated access.", "job_id": result["id"]}
+
+    def worker_scope(self, ident, actor, token):
+        with self.guard:
+            access = self.active.get(ident, {}).get("access")
+            if not access or not secrets.compare_digest(token.encode(), access["token"].encode()):
+                raise UserError("Invalid run access token.")
+            return access["scopes"].get(actor)
 
     def run_record(self, ident):
         # IDs come from our SQLite store; artifact paths are additionally confined below.
@@ -594,6 +687,7 @@ class DashboardServer(ThreadingHTTPServer):
         self.dashboard = dashboard
         self.token = secrets.token_urlsafe(32)
         super().__init__(address, Handler)
+        self.dashboard.access_port = self.server_port
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -628,6 +722,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error": "Local origin required."}, 403)
             return
         url = urlsplit(self.path)
+        if not post and url.path == "/internal/run-access":
+            query = parse_qs(url.query)
+            try:
+                result = self.server.dashboard.worker_scope(query.get("id", [""])[0], query.get("agent", [""])[0],
+                                                            self.headers.get("X-Glass-Worker", ""))
+            except UserError as exc:
+                self.send({"error": str(exc)}, 403)
+            else:
+                self.send(result)
+            return
         names = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
                  "/teams.js": ("teams.js", "text/javascript"),
                  "/portraits.js": ("portraits.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
@@ -665,15 +769,19 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/team/draft": lambda: dashboard.drafts.start(body),
                     "/api/team/draft/cancel": lambda: dashboard.drafts.cancel(body.get("id")),
                     "/api/team/launch": lambda: dashboard.launch_team(body),
+                    "/api/team/trust": lambda: dashboard.trust_team(body),
+                    "/api/models": lambda: dashboard.models(body.get("backend")),
                     "/api/probe": lambda: dashboard.probe(body.get("backend")),
                     "/api/verify": lambda: dashboard.check(body.get("id"), body.get("command")),
                     "/api/agent-message": lambda: dashboard.agent_message(body.get("id"), body.get("to"), body.get("message")),
+                    "/api/run-access": lambda: dashboard.run_access(body.get("id"), body),
                 }
             else:
                 routes = {
                     "/api/state": dashboard.state,
                     "/api/team": lambda: team_state(dashboard.root),
                     "/api/team/draft": dashboard.drafts.status,
+                    "/api/run-access": lambda: dashboard.run_access(ident),
                     "/api/events": lambda: dashboard.events(ident, int(query.get("offset", ["0"])[0])),
                     "/api/artifact": lambda: {"text": dashboard.artifact(ident, query.get("name", [""])[0])},
                     "/api/inspect": lambda: report(inventory(dashboard.root, dashboard.config())),

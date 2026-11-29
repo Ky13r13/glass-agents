@@ -18,6 +18,19 @@ def add_commands(sub):
     parser = sub.add_parser("agents", help="Project-local agents, tool contracts, delegation, and feedback loops.")
     commands = parser.add_subparsers(dest="agents_command", required=True)
     commands.add_parser("init", help="Create portable project agent definitions, preserving existing files.")
+    commands.add_parser("skills", help="List skills bundled with Glass and their descriptions.")
+    ecc = commands.add_parser("ecc-handoff", help="Project skill metadata from a trusted ECC checkout.")
+    ecc.add_argument("checkout", help="Trusted ECC source. Its Node registry/profile/carrier libraries will run.")
+    ecc.add_argument("--target", default="codex")
+    ecc.add_argument("--profile", choices=["lean@1", "full@1"], default="lean@1")
+    ecc.add_argument("--include", action="append", default=[], metavar="SKILL_ID")
+    ecc.add_argument("--node", default="node", help="Node executable with ECC's dependencies available.")
+    ecc.add_argument("--save", action="store_true", help="Save this handoff under a fresh project run folder.")
+    continuity = commands.add_parser("continuity", help="Read the optional bounded project continuity document.")
+    continuity.add_argument("--write-if", metavar="REVISION", help="Write complete sections from stdin if revision matches; use missing to create.")
+    trust = commands.add_parser("trust", help="Review and approve the commands this project's agents.json can run.")
+    trust.add_argument("--config", help="Agent definition JSON inside this project.")
+    trust.add_argument("--yes", action="store_true", help="Approve without a prompt (for scripts, after reviewing).")
     for name in ("list", "validate"):
         p = commands.add_parser(name)
         p.add_argument("--config", help="Agent definition JSON inside this project.")
@@ -173,8 +186,35 @@ def apply_candidate(root, cfg, record, args):
 
 def dispatch_agents(root, cfg, args):
     command = args.agents_command
+    if command == "skills":
+        from .skills import CATALOG
+        output(CATALOG)
+        return 0
     if command == "demo":
         return run_demo(args.output, args.swarm)
+    if command in {"continuity", "ecc-handoff"}:
+        from .continuity import load_continuity, save_continuity
+        if command == "continuity":
+            if args.write_if is None:
+                output(load_continuity(root))
+            else:
+                import sys
+                output(save_continuity(root, json.load(sys.stdin), args.write_if))
+            return 0
+        from .ecc_handoff import project_skills
+        from .common import new_id, write_json
+        projection = project_skills(args.checkout, args.profile, args.target, args.include, args.node)
+        projection["continuity"] = load_continuity(root)
+        if args.save:
+            folder = state_dir(root) / "runs" / new_id()
+            folder.mkdir(parents=True, exist_ok=False)
+            artifact = folder / "ecc-handoff.json"
+            write_json(artifact, projection)
+            output({"path": str(artifact), "selectedIds": projection["selectedIds"],
+                    "carrierDigest": projection["carrierDigest"]})
+        else:
+            output(projection)
+        return 0
     if command == "init":
         if not (state_dir(root) / "config.toml").exists():
             initialize(root)
@@ -182,14 +222,39 @@ def dispatch_agents(root, cfg, args):
         return 0
     require_init(root)
     if command in {"list", "validate"}:
+        from .trust import trust_status
         config, path = load_agents(root, args.config)
         output({"path": str(path), "valid": True,
                 "agents": [{"name": name, "backend": spec["backend"], "write_scope": spec["write_scope"],
-                            "peers": spec["peers"], "project_tools": spec["project_tools"]} for name, spec in config["agents"].items()],
+                            "peers": spec["peers"], "skills": spec["skills"],
+                            "project_tools": spec["project_tools"]} for name, spec in config["agents"].items()],
                 "tools": list(config["tools"]), "workflows": config["workflows"],
                 "claude_sdk_installed": importlib.util.find_spec("claude_agent_sdk") is not None,
                 "jsonschema_installed": importlib.util.find_spec("jsonschema") is not None,
+                "commands_approved": trust_status(root, config)["trusted"],
                 "note": "Validation reads configuration only. No model, tool, CLI peer or MCP server was launched."})
+        return 0
+    if command == "trust":
+        import sys
+        from .trust import grant_trust, trust_status
+        config, path = load_agents(root, args.config)
+        status = trust_status(root, config)
+        if not status["required"]:
+            output({"path": str(path), "trusted": True, "note": "No project tools or MCP servers are defined; nothing to approve."})
+            return 0
+        print(safe_terminal(f"Commands defined by {path}:\n{status['description']}"))
+        if status["trusted"]:
+            output({"path": str(path), "trusted": True, "sha256": status["sha256"], "note": "Already approved for this project."})
+            return 0
+        if not args.yes:
+            if not sys.stdin.isatty():
+                raise UserError("Not approved. Review the commands above, then rerun with --yes, or run interactively.")
+            answer = input(f"Allow Glass to run these commands for {root}? [y/N] ")
+            if answer.strip().lower() not in {"y", "yes"}:
+                print("Not approved.")
+                return 1
+        status = grant_trust(root, config, status["sha256"])
+        output({"path": str(path), "trusted": True, "sha256": status["sha256"], "store": status["store"]})
         return 0
     if command in {"run", "ask"}:
         with lock(state_dir(root) / "operation.lock"):

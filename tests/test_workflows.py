@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from agentctl.cli import main
-from agentctl.common import DEFAULTS, Store, UserError, load_config, lock, write_text
+from agentctl.common import DEFAULTS, Store, UserError, load_config, lock, write_json, write_text
 from agentctl.context import build_packet
 from agentctl.local import Ollama, benchmark
 from agentctl.project import guidance_sources, initialize, inventory, snapshot
@@ -72,7 +72,9 @@ class BaseWorkspace(unittest.TestCase):
         self.root.mkdir()
         self.home = self.base / "codex-home"
         self.home.mkdir()
-        self.env = patch.dict(os.environ, {"CODEX_HOME": str(self.home), "XDG_STATE_HOME": str(self.base / "state")})
+        # GLASS_CONFIG_HOME keeps user-level settings and command approvals out of the real home directory.
+        self.env = patch.dict(os.environ, {"CODEX_HOME": str(self.home), "XDG_STATE_HOME": str(self.base / "state"),
+                                           "GLASS_CONFIG_HOME": str(self.base / "glass-config")})
         self.env.start()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         (self.root / "README.md").write_text("# Example\nCSV export lives in src/export.py.\n")
@@ -84,6 +86,12 @@ class BaseWorkspace(unittest.TestCase):
         initialize(self.root)
         self.cfg = load_config(self.root)
         self.cfg["codex_bin"] = str(self.fake)
+
+    def approve_commands(self):
+        """Approve the project's agents.json commands, as an operator would with `agentctl agents trust`."""
+        from agentctl.agent_config import load_agents
+        from agentctl.trust import grant_trust
+        grant_trust(self.root, load_agents(self.root)[0])
 
     def tearDown(self):
         self.env.stop()
@@ -315,6 +323,7 @@ class LocalWorkspace(BaseWorkspace):
 
 class LocalAPI(LocalWorkspace):
     def test_local_worker_uses_context_limit_and_no_tools(self):
+        self.cfg["local_num_ctx"] = 8192
         rec = prepare_run(self.root, self.cfg, "Explain CSV export", backend="local", permission="read-only")
         rec = execute_run(self.root, self.cfg, rec, quiet=True)
         self.assertEqual(rec["status"], "completed", rec.get("error"))
@@ -334,16 +343,32 @@ class LocalAPI(LocalWorkspace):
 
     def test_ollama_can_draft_a_team_with_an_independent_execution_provider(self):
         from agentctl.dashboard import Dashboard
+        from agentctl.agent_config import starter_config
+        from agentctl.dashboard_teams import team_state
+        config = starter_config()
+        config["tools"]["inspect"] = {"description": "Inspect fixture output", "argv": ["secret-command-argument"]}
+        write_json(self.root / ".agentctl/agents.json", config)
         self.draft_proposal = {"summary": "Ollama fixture", "lead": "builder", "reviewer": "", "agents": [
             {"name": "builder", "backend": "codex", "instructions": "Build the fixture.",
-             "write_scope": ["**"], "peers": []}]}
+             "write_scope": ["**"], "peers": [], "skills": ["taste-application"], "project_tools": ["inspect"]}]}
         manager = Dashboard(self.root, self.cfg)
         self.addCleanup(manager.close)
-        result = manager.draft_team({"provider": "local", "goal": "Create a small demo",
-                                     "mode": "scaffold", "backends": ["codex"]})
+        result = manager.draft_team({"provider": "local", "goal": "Create a demo using taste-application",
+                                     "mode": "scaffold", "model": "fixture-model:latest", "backends": ["codex"]})
         self.assertEqual(result["agents"][0]["backend"], "codex")
         request = self.requests[-1]
+        prompt = request["messages"][-1]["content"]
+        self.assertIn("# Draft a Glass team", prompt)
+        self.assertIn("HANDOFF-TEMPLATE.md", prompt)
+        self.assertIn("Inspect fixture output", prompt)
+        self.assertNotIn("secret-command-argument", prompt)
+        result["agents"] = team_state(self.root)["agents"] + result["agents"]
+        saved = manager.save_team(result)
+        builder = next(role for role in saved["agents"] if role["name"] == "builder")
+        self.assertEqual(builder["skills"], ["taste-application"])
+        self.assertEqual(builder["project_tools"], ["inspect"])
         self.assertNotIn("tools", request)
+        self.assertEqual(request["model"], "fixture-model:latest")
         self.assertEqual(request["format"]["properties"]["agents"]["items"]["properties"]["backend"]["enum"], ["codex"])
 
     def test_installed_zipapp_launches_local_worker_from_another_directory(self):

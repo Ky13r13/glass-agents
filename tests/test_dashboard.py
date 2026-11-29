@@ -192,6 +192,7 @@ class DashboardWorkspace(BaseWorkspace):
              "peers": ["worker"]} for i in range(17)
         ]
         roster[0]["peers"].append("peer-2")
+        roster[0].update(backend="codex", model="gpt-fixture")
         body = {"revision": original["revision"], "agents": roster,
                 "workflow": {"name": "mixed", "lead": "worker", "reviewer": "reviewer"}}
         saved = manager.save_team(body)
@@ -203,9 +204,24 @@ class DashboardWorkspace(BaseWorkspace):
         with manager.guard:
             job = manager.launch_team({"revision": saved["revision"], "workflow": "mixed", "goal": "Inspect source"})
             self.assertEqual(job["agent_workflow"], "mixed")
+            self.assertEqual(job["lead"], {"name": "worker", "backend": "codex", "model": "gpt-fixture"})
             self.assertEqual(job["permission"], "workspace-write")
             self.assertEqual(manager.find(job["id"])["team_revision"], saved["revision"])
             manager.cancel(job["id"])
+
+    def test_saved_team_launch_excludes_unrelated_starter_agents(self):
+        from agentctl.agent_config import prepare_feedback, starter_config
+        config = starter_config()
+        config["agents"]["builder"] = dict(config["agents"]["worker"], peers=["analyst"])
+        config["agents"]["analyst"] = dict(config["agents"]["advisor"], peers=[])
+        config["workflows"]["project-team"] = {"type": "single", "agent": "builder"}
+        write_json(self.root / ".agentctl/agents.json", config)
+        team = team_state(self.root)
+        self.assertEqual(team["workflows"]["project-team"]["members"], ["builder", "analyst"])
+        record = prepare_feedback(self.root, self.cfg, "Inspect", "project-team")
+        self.assertEqual(record["agent_names"], ["builder", "analyst"])
+        self.assertEqual(record["lead"]["name"], "builder")
+        self.assertIn("worker", team_state(self.root)["workflows"]["default"]["members"])
 
     def test_prompt_drafts_and_saves_200_roles_without_touching_project_files(self):
         self.cfg["codex_bin"] = str(self.base / "fake-planner")
@@ -216,11 +232,12 @@ from pathlib import Path
 args = sys.argv
 assert args[args.index("--sandbox") + 1] == "read-only"
 assert Path.cwd().name.startswith("agentctl-team-draft-")
-assert "working inventory app" in sys.stdin.read()
+prompt = sys.stdin.read()
+assert "working inventory app" in prompt and "ponytail" in prompt
 roles = [dict(name=f"role-{i}", backend="local", instructions=f"Analyze inventory requirement {i}.",
-              write_scope=[], peers=[]) for i in range(199)]
+              write_scope=[], peers=[], skills=[]) for i in range(199)]
 lead = dict(name="lead", backend="codex", instructions="Build the project using delegated input.",
-            write_scope=["**"], peers=[role["name"] for role in roles])
+            write_scope=["**"], peers=[role["name"] for role in roles], skills=["ponytail"])
 Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
     dict(lead="lead", reviewer="", summary="Fixture-generated proposal.", agents=[lead, *roles])))
 """)
@@ -236,6 +253,8 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         self.assertEqual(len(saved["agents"]), 200)
         from agentctl.agent_config import load_agents
         definitions, _ = load_agents(self.root)
+        self.assertEqual(definitions["agents"]["lead"]["skills"], ["ponytail"])
+        self.assertEqual(team_state(self.root)["agents"][0]["skills"], ["ponytail"])
         workflow = definitions["workflows"][draft["workflow"]["name"]]
         self.assertGreaterEqual(workflow["max_agent_calls"], 200)
 
@@ -247,6 +266,24 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
             self.assertEqual(manager.find(job["id"])["status"],"queued")
             manager.cancel(job["id"])
         self.assertEqual(self.wait_job(manager,job["id"])["status"],"cancelled")
+
+    def test_standalone_access_change_restarts_after_original_stops(self):
+        manager = self.manager()
+        job = manager.enqueue({"goal": "SIM_SLEEP"})
+        self.wait_running(manager, job["id"])
+        with self.assertRaisesRegex(UserError, "Confirm"):
+            manager.run_access(job["id"], {"scope": ["src/**"]})
+        with manager.guard:
+            change = manager.run_access(job["id"], {"scope": ["src/**"], "restart": True})
+            replacement = manager.find(change["job_id"])
+            self.assertEqual(replacement["wait_for_stop"], job["id"])
+            self.assertEqual(replacement["status"], "queued")
+            self.assertEqual(replacement["write_scope"], ["src/**"])
+            self.assertEqual(manager.find(job["id"])["status"], "stopping")
+        self.assertEqual(self.wait_job(manager, job["id"])["status"], "cancelled")
+        self.wait_running(manager, replacement["id"])
+        manager.cancel(replacement["id"])
+        self.assertEqual(self.wait_job(manager, replacement["id"])["status"], "cancelled")
 
     def test_second_dashboard_cannot_interrupt_first_dashboard_records(self):
         manager = self.manager()

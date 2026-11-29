@@ -39,12 +39,12 @@ If `nvidia-smi` fails, resolve that before assuming GPU acceleration is working.
 
 ```bash
 cd /path/to/agentctl-v0.1.0
-bash install.sh
+bash install.sh --link
 export PATH="$HOME/.local/bin:$PATH"
 agentctl doctor
 ```
 
-Put the PATH export in your shell's startup file if needed. No third-party Python packages are required. The installation is a single executable zipapp and works from any project directory.
+Put the PATH export in your shell's startup file if needed. The linked launcher runs the current Glass checkout from any project directory. To replace an older installation, run `bash install.sh --link --replace`. Omit `--link` to build a standalone copy of the checkout.
 
 ## 3. Install or reuse Ollama
 

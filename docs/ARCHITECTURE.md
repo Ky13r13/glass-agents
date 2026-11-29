@@ -62,7 +62,7 @@ Readers can run together. A writer waits until all active workers finish, then r
 
 Nested Codex multi-agent tools are disabled for these managed runs. There is no recursion, automatic retry loop, auto-merge, or automatic deployment to a remote host. The operation lock prevents two cooperating agentctl commands from changing the same project simultaneously. It is not a security sandbox.
 
-Write scopes are post-run audits. Violations are reported and preserved for review, because automatic rollback could destroy unrelated changes. The Codex sandbox remains the tool-execution boundary. v0.1 deliberately serializes writers instead of implementing worktree merging.
+Write scopes are post-run audits. Violations are reported and preserved for review, because automatic rollback could destroy unrelated changes. The audit compares two views: hashed scanned text, and signatures of every other file Git reports (any type or size; untracked dependency/build folders such as node_modules are skipped). Protected files are compared separately: `.agentctl/agents.json`, `config.toml`, `dashboard-settings.json`, `.gitignore`, `.agentctlignore`, `.git/config`, `.git/info/exclude` and `.git/hooks/*`. A change to any of them during a run is a scope violation whatever the write scope, because they decide what later runs execute. The Codex sandbox remains the tool-execution boundary. v0.1 deliberately serializes writers instead of implementing worktree merging.
 
 ## Continuation
 

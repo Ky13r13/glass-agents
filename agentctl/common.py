@@ -50,8 +50,8 @@ max_files = 5000
 max_scan_bytes = 25000000
 max_workers = 2
 timeout_seconds = 1800
-codex_bin = "codex"
-opencode_bin = "opencode"
+# Executable paths (codex_bin, opencode_bin, claude_cli_path) live in the user-level
+# Glass config, not here: see `agentctl settings`.
 ollama_url = "http://127.0.0.1:11434"
 local_model = "agentctl-helper:latest"
 local_base_model = "qwen2.5-coder:3b-instruct-q4_K_M"
@@ -148,6 +148,65 @@ def state_dir(root):
     return result
 
 
+# Settings that name a program to run. A project file must not choose these: a cloned or
+# downloaded repository could otherwise make Glass execute a script it ships.
+EXECUTABLE_KEYS = ("codex_bin", "opencode_bin", "claude_cli_path")
+
+
+def user_config_dir():
+    override = os.environ.get("GLASS_CONFIG_HOME")
+    if override:
+        return Path(override)
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "glass"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "glass"
+
+
+def user_config_path():
+    return user_config_dir() / "config.toml"
+
+
+def executable_setting(key, value):
+    """Accept a command name resolved on PATH, or an absolute path. Reject relative paths."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 1000 or "\x00" in value:
+        raise UserError(f"{key} must be a command name or an absolute path of at most 1000 characters.")
+    value = value.strip()
+    if not Path(value).is_absolute() and ("/" in value or "\\" in value or value.startswith(".")):
+        raise UserError(f"{key} must be a command name on PATH or an absolute path, not a relative path: {value}")
+    return value
+
+
+def load_user_config():
+    path = user_config_path()
+    if not path.is_file():
+        return {}
+    try:
+        supplied = tomllib.loads(read_text(path))
+    except tomllib.TOMLDecodeError as exc:
+        raise UserError(f"Invalid {path}: {exc}") from exc
+    unknown = set(supplied) - set(EXECUTABLE_KEYS)
+    if unknown:
+        raise UserError(f"Unknown keys in {path}: {', '.join(sorted(unknown))}")
+    return {key: executable_setting(key, value) for key, value in supplied.items()}
+
+
+def save_user_settings(updates):
+    """Merge executable settings into the user config. An empty value removes the key."""
+    values = load_user_config()
+    for key, value in updates.items():
+        if key not in EXECUTABLE_KEYS:
+            raise UserError(f"Unknown setting: {key}")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            values.pop(key, None)
+        else:
+            values[key] = executable_setting(key, value)
+    lines = ["# Glass user settings. Executable paths are kept here, outside projects,",
+             "# so a repository cannot choose what Glass runs.", ""]
+    lines += [f"{key} = {json.dumps(values[key])}" for key in EXECUTABLE_KEYS if key in values]
+    write_text(user_config_path(), "\n".join(lines) + "\n")
+    return values
+
+
 def load_config(root):
     cfg = DEFAULTS.copy()
     path = state_dir(root) / "config.toml"
@@ -159,7 +218,20 @@ def load_config(root):
         unknown = set(supplied) - set(DEFAULTS)
         if unknown:
             raise UserError(f"Unknown configuration keys: {', '.join(sorted(unknown))}")
+        for key in EXECUTABLE_KEYS:
+            if key not in supplied:
+                continue
+            # Older generated configs contain the default command names; those are harmless.
+            if supplied[key] == DEFAULTS.get(key):
+                del supplied[key]
+                continue
+            raise UserError(
+                f"{key} in {path} is no longer read: an executable path in a project file lets the repository "
+                f"choose what Glass runs. Delete that line and run `agentctl settings --{key.replace('_', '-')} PATH` "
+                f"(saved in {user_config_path()}), or set it in the dashboard under Connections.")
         cfg.update(supplied)
+    cfg.update(load_user_config())
+    cfg.setdefault("claude_cli_path", None)
     for key, value in DEFAULTS.items():
         if isinstance(value, int):
             if type(cfg[key]) is not int or cfg[key] < 1:

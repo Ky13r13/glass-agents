@@ -1,5 +1,6 @@
 """Generate and validate an editable, bounded team proposal."""
 import contextlib
+from importlib.resources import files
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from .agent_config import LIMITS, MAX_MANAGED_AGENTS, covered, schema_dependenci
 from .common import UserError, local_lock, write_json, write_text
 from .project import redact
 from .runner import codex_command, stream_process
+from .skills import draft_catalog
 
 
 DRAFT_PROVIDERS = {
@@ -42,8 +44,10 @@ def normalize_draft(proposal, config, backends, limit, mode):
     rows = proposal["agents"]
     if not 1 <= len(rows) <= limit:
         raise UserError(f"The planner must return 1 to {limit} agents.")
-    agents = {row["name"]: {key: row[key] for key in ("backend", "instructions", "write_scope", "peers")}
+    agents = {row["name"]: {key: row[key] for key in ("backend", "instructions", "write_scope", "peers", "skills")}
               for row in rows}
+    for row in rows:
+        agents[row["name"]]["project_tools"] = row.get("project_tools", [])
     if len(rows) != len(agents) or any(agent["backend"] not in backends for agent in agents.values()):
         raise UserError("The planner returned duplicate roles or an unavailable runtime.")
     if mode == "read-only" and any(agent["write_scope"] for agent in agents.values()):
@@ -51,7 +55,7 @@ def normalize_draft(proposal, config, backends, limit, mode):
     lead, reviewer = proposal["lead"], proposal["reviewer"]
     workflow = ({"type": "feedback", "worker": lead, "reviewer": reviewer} if reviewer
                 else {"type": "single", "agent": lead})
-    checked = validate_config({"version": 1, "agents": agents, "tools": {}, "workflows": {"draft": workflow}})
+    checked = validate_config({"version": 1, "agents": agents, "tools": config["tools"], "workflows": {"draft": workflow}})
     if mode != "read-only" and not agents[lead]["write_scope"]:
         raise UserError("The draft needs a lead with write access to carry out the build.")
     reachable = set()
@@ -78,8 +82,8 @@ def normalize_draft(proposal, config, backends, limit, mode):
         if len(instructions) > 12000:
             raise UserError("A draft role's instructions exceed the saved configuration limit.")
         roster.append({"name": names[name], "backend": agent["backend"], "instructions": instructions,
-                       "model": None, "write_scope": agent["write_scope"],
-                       "peers": [names[peer] for peer in agent["peers"]]})
+                       "model": None, "write_scope": agent["write_scope"], "skills": agent["skills"],
+                       "project_tools": agent["project_tools"], "peers": [names[peer] for peer in agent["peers"]]})
     summary = proposal["summary"].strip()
     if not summary or len(summary) > 1000:
         raise UserError("The planner must provide a short rationale for the team.")
@@ -88,7 +92,7 @@ def normalize_draft(proposal, config, backends, limit, mode):
         "lead": names[lead], "reviewer": names[reviewer] if reviewer else ""}}
 
 
-def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", progress=None):
+def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", model=None, progress=None):
     if not isinstance(provider, str) or provider not in DRAFT_PROVIDERS:
         raise UserError("Choose Claude, Codex, or Ollama as the draft provider.")
     label, help_text = DRAFT_PROVIDERS[provider]
@@ -100,29 +104,21 @@ def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", pro
     if limit < 1:
         raise UserError("The project roster is full. Remove unused agents before drafting another team.")
     schema_dependencies()
-    schema = object_shape(
-        summary=STRING, lead=STRING, reviewer=STRING,
-        agents={"type": "array", "items": object_shape(
-            name=STRING, backend={"type": "string", "enum": list(dict.fromkeys(backends))},
-            instructions=STRING, write_scope=STRINGS, peers=STRINGS)},
-    )
-    prompt = (
-        "Draft a team configuration for the operator's task below. Return only the structured proposal. "
-        "Do not run commands, use tools, inspect files, or start agents during this planning call. "
-        f"Choose any useful size from 1 to {limit} based on independent work and coordination cost. "
-        "There is no prescribed role structure. Each agent requires a distinct purpose and short actionable "
-        "instructions. Name one lead and optionally a distinct read-only reviewer (empty string for none). "
-        "Peers are directed delegation and message links. Every role needs a path from the lead or reviewer. "
-        f"Agents must be reachable within {LIMITS['max_depth'] - 1} delegation hops. "
-        "Tell leads which peers to invoke and when. Only delegate writes within the caller's own allowed scope. "
-        "Use project-relative scope paths or globs, with an empty list for read-only. Ollama roles are read-only. "
-        "In scaffold and build modes, the lead needs write scope. In scaffold mode, assign the scaffold, "
-        "dependency manifest, run instructions and verification to suitable "
-        "roles as part of execution. Preserve the requested stack and deployment target. Keep work local unless "
-        "the operator authorizes an external action. "
-        f"Execution mode: {mode}. In read-only mode all scopes must be empty.\n"
-        "Operator task (JSON string):\n" + json.dumps(goal, ensure_ascii=False)
-    )
+    skills = draft_catalog(goal)
+    tools = {name: spec["description"][:240] for name, spec in config["tools"].items()}
+    role = object_shape(name=STRING, backend={"type": "string", "enum": list(dict.fromkeys(backends))},
+                        instructions=STRING, write_scope=STRINGS, peers=STRINGS,
+                        skills={"type": "array", "items": {"type": "string", "enum": list(skills)}})
+    if tools:
+        role["properties"]["project_tools"] = {"type": "array", "items": {"type": "string", "enum": list(tools)}}
+        role["required"].append("project_tools")
+    schema = object_shape(summary=STRING, lead=STRING, reviewer=STRING, agents={"type": "array", "items": role})
+    guidance = files("agentctl").joinpath("skills", "DRAFT-SKILL.md").read_text(encoding="utf-8")
+    prompt = (f"{guidance}\nExecution mode: {mode}. Read-only mode requires all scopes to be empty. "
+              f"Choose 1 to {limit} agents, reachable within {LIMITS['max_depth'] - 1} delegation hops.\n"
+              f"Relevant skills and resources: {json.dumps(skills, ensure_ascii=False)}\n"
+              f"Configured project tools: {json.dumps(tools, ensure_ascii=False)}\n"
+              f"Operator task: {json.dumps(goal, ensure_ascii=False)}")
     with TemporaryDirectory(prefix="agentctl-team-draft-") as folder:
         root = Path(folder)
         output = root / "proposal.json"
@@ -131,11 +127,11 @@ def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", pro
             contract, schema_file = root / "task.txt", root / "schema.json"
             write_text(contract, prompt)
             write_json(schema_file, schema)
-            argv = codex_command(cfg, root, output, "read-only", output_schema=schema_file)
+            argv = codex_command(cfg, root, output, "read-only", model=model, output_schema=schema_file)
         else:
             contract = root / "request.json"
             write_json(contract, {"provider": provider, "prompt": prompt, "schema": schema, "config": cfg,
-                                  "output": str(output), "claude_cli_path": config.get("claude_cli_path")})
+                                  "model": model, "output": str(output), "claude_cli_path": cfg.get("claude_cli_path")})
             argv = [sys.executable, "-m", "agentctl.draft_worker"]
             env = dict(os.environ, PYTHONUTF8="1")
             package_path = str(Path(__file__).parent.parent)

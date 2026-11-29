@@ -1,5 +1,7 @@
 # Commands and configuration
 
+For a checkout you actively update on Linux or WSL, use `bash install.sh --link --replace` once. The installed `agentctl` command then uses that checkout. Restart an open dashboard after an update to load the current UI.
+
 Global directory option: `agentctl -C /path/to/project COMMAND`. The directory flag goes before the subcommand. The app finds the nearest initialized ancestor, otherwise the Git root, otherwise the supplied directory.
 
 | Command | Action |
@@ -43,11 +45,23 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 
 ## Editable defaults
 
-**dashboard** supports --port, --no-browser and --demo on Linux, WSL, and native Windows. Put the global -C project option before the command. The dashboard initializes the selected project when needed. The synthetic demo creates its own temporary workspace. **Teams** can draft with Codex, Claude Code, or Ollama, shows draft stages and elapsed time, and allows cancelling an in-progress draft.
+**dashboard** supports --port, --no-browser and --demo on Linux, WSL, and native Windows. Put the global -C project option before the command. The dashboard initializes the selected project when needed. The synthetic demo creates its own temporary workspace. **Teams** can draft with Codex, Claude Code, or Ollama, accepts a planner model override, and allows cancelling an in-progress draft. The run panel offers **Write access** for eligible queued and active runs.
 
 The scripted start/context/resume commands also accept **--backend opencode**. OpenCode runs use the CLI's own permissions and require workspace-write scheduling; --read-only is rejected for this backend. Interactive terminal mode remains Codex-only. The dashboard supports managed headless tasks and fresh follow-ups.
 
-The new **opencode_bin** config key defaults to "opencode". GUI executable overrides are saved separately in the project's dashboard-settings.json inside its state directory. They apply to dashboard jobs; terminal commands continue to use config.toml.
+## Executable paths and command approval
+
+Settings that name a program to run (`codex_bin`, `opencode_bin`, `claude_cli_path`) are kept in the user-level Glass config, not in project files: `~/.config/glass/config.toml` (or `$XDG_CONFIG_HOME/glass`, `%APPDATA%\glass` on Windows, or `$GLASS_CONFIG_HOME`). A cloned or downloaded repository could otherwise make Glass run a script it ships. Values must be a command name found on PATH or an absolute path; relative paths are rejected.
+
+~~~bash
+agentctl settings                                   # show the current values and file
+agentctl settings --codex-bin /opt/codex/bin/codex
+agentctl settings --claude-cli-path ""              # clear
+~~~
+
+The dashboard's **Connections** page saves to the same file. A project's `.agentctl/config.toml` may still contain the old default lines (`codex_bin = "codex"`), which are ignored. Any other value stops Glass with instructions to move it. `dashboard-settings.json` in a project is no longer read, and `claude_cli_path` in agents.json is rejected.
+
+Project tools (`argv`, `cwd`) and MCP servers in agents.json run only after you approve that exact set for that project folder on this computer. Review and approve with `agentctl agents trust` (or `--yes` in scripts), or with **Teams → Approve these commands** in the dashboard. Approvals are stored in `trusted-commands.json` in the user config directory. Editing instructions, scopes or peers does not need re-approval; changing any command or MCP server does. Configurations without tools or MCP servers need no approval. Approval covers the command line, not the scripts it runs, so review changes to those scripts as you would any project code.
 
 Edit `.agentctl/config.toml` in the project. Unknown keys are rejected to expose typos.
 
@@ -60,8 +74,6 @@ Edit `.agentctl/config.toml` in the project. Unknown keys are rejected to expose
 | `max_scan_bytes` | 25000000 | Maximum eligible text bytes read per inventory. |
 | `max_workers` | 2 | Maximum simultaneous team readers; writers remain exclusive. |
 | `timeout_seconds` | 1800 | Scripted task/request/check deadline. Interactive sessions have no wrapper deadline. |
-| `codex_bin` | `codex` | Executable name or absolute path. |
-| `opencode_bin` | `opencode` | OpenCode executable name or absolute path. |
 | `ollama_url` | `http://127.0.0.1:11434` | Loopback HTTP endpoint. |
 | `local_model` | `agentctl-helper:latest` | Local model alias used for analysis. |
 | `local_base_model` | `qwen2.5-coder:7b-instruct-q4_K_M` | Explicit model to download during setup. |
@@ -77,6 +89,18 @@ See `examples/team.json` for an executable shape. Each job requires a unique ID 
 `write_scope` accepts relative paths, directory prefixes, or fnmatch-style globs. The default is the whole repository. Scopes are audited against scanned text files; ignored/oversized/binary files are not covered. An empty list currently uses the default whole-repository audit scope, so use `permission: read-only` for readers rather than treating an empty scope as a sandbox.
 
 A dependency's successful execution allows the next job to start; it does not certify the dependency's reasoning. Ask the final worker to inspect evidence and verify assumptions.
+
+## Managed skills
+
+`agentctl agents skills` lists the built-in catalog. Use directory IDs such as `python-testing` in a role’s `skills` declaration. Drafting proposes task-relevant skills, including explicit ID mentions. The Teams editor searches the full catalog. DRAFT-SKILL guides the planner in assigning skills and configured project commands to individual delegates. Review those command grants under **Project tools** before saving. Assigned agents use `read_skill` and can retrieve additional pages or packaged text files with `read_skill_page`. These tools read data and grant no command or filesystem permissions.
+
+The ECC bundle comes from revision `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`. It contains the upstream MIT notice, each upstream skill’s original headers and bundled notices, and a catalog with source digests and edition labels. Three Glass defensive editions replace the corresponding upstream instruction bodies. Installed Glass needs neither Node nor an ECC checkout to serve these skills.
+
+`agentctl agents ecc-handoff "/path/to/ECC" --profile lean@1 --target codex --save` creates a metadata handoff in a fresh project run folder. Supply an explicitly trusted checkout with its Node dependencies available. Use `--node` to choose a Node executable and repeat `--include skill:ID` for extra skills. Omit `--save` for JSON on stdout. Glass runs the checkout's canonical registry, profile and carrier libraries for this explicit command. The proposal contains selected IDs, owners, source paths, resource hashes, selection intent and digest bindings. The active Glass skill catalog is managed separately.
+
+`agentctl agents continuity` prints the receiving project's optional snapshot with its revision, or JSON null when unavailable or invalid. The project owner can pipe a complete JSON object with string-array fields `Snapshot`, `Done (recent)`, `Working set`, and `Receipts` into `agentctl agents continuity --write-if missing` to create it. Pass the returned revision for subsequent writes. An existing lock requires owner recovery. Existing documents in other formats require explicit migration by the owner.
+
+Managed agent declarations accept `"skills": ["ponytail"]`. The `agents list` and `agents validate` output includes each role's skills. A skill read counts toward the workflow tool-call limit. Native providers need a subsequent turn to use the result. For Ollama, set `local_context_budget` to fit the full skill, role contract and project guidance. The local fixture exercises Ponytail with a 3,000-token packet budget and a 4,096-token context.
 
 ## Exit codes and failure records
 

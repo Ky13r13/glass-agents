@@ -11,7 +11,17 @@
   const reviewer = $('team-reviewer');
   const status = $('team-status');
   const draftSummary = $('team-draft-summary');
+  const draftProvider = $('team-draft-provider');
+  const draftModel = $('team-draft-model');
+  const draftModels = new Map();
+  let otherAgents = [], selectedWorkflow = '';
   let watchingDraft = null;
+  draftModel.addEventListener('input', () => draftModels.set(draftProvider.value, draftModel.value));
+  draftProvider.addEventListener('change', () => {
+    modelPicker(draftModel.id, draftProvider.value, draftModels.get(draftProvider.value));
+  });
+
+  modelPicker(draftModel.id, draftProvider.value);
 
   function options(select, entries, selected) {
     select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
@@ -22,8 +32,8 @@
     form.inert = pending;
     $('team-reload').disabled = pending;
     $('team-run').disabled = dirty || !workflow.value || pending;
-    $('team-copy').disabled = !active || roster.length === saved?.max_agents;
-    $('team-add').disabled = !saved || roster.length === saved.max_agents;
+    $('team-copy').disabled = !active || roster.length + otherAgents.length === saved?.max_agents;
+    $('team-add').disabled = !saved || roster.length + otherAgents.length === saved.max_agents;
   }
 
   function changed() {
@@ -35,8 +45,8 @@
   }
 
   function renderRoster() {
-    $('team-count').textContent = roster.length + ' / ' + saved.max_agents;
-    $('team-count-add').max = saved.max_agents;
+    $('team-count').textContent = roster.length + (roster.length === 1 ? ' role' : ' roles');
+    $('team-count-add').max = saved.max_agents - roster.length - otherAgents.length;
     $('team-roster').replaceChildren(...roster.map(agent => {
       const row = button('', 'team-agent', () => {
         active = agent;
@@ -61,6 +71,23 @@
     for (const [id, field] of Object.entries(fields)) {
       $(id).value = field === 'write_scope' ? active[field].join(', ') : active[field] ?? '';
     }
+    modelPicker('team-model', active.backend, active.model);
+    const tools = Object.entries(saved.available_tools);
+    $('team-tools').replaceChildren(...tools.map(([name, description]) => {
+      const label = node('label'), checkbox = node('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = active.project_tools.includes(name);
+      checkbox.addEventListener('change', () => {
+        active.project_tools = checkbox.checked ? [...active.project_tools, name] : active.project_tools.filter(tool => tool !== name);
+        updateCounts();
+        changed();
+      });
+      label.append(checkbox, document.createTextNode(name + ' — ' + description));
+      return label;
+    }));
+    if (!tools.length) $('team-tools').textContent = 'No project tools configured.';
+    updateCounts();
+    renderSkills();
     $('team-peers').replaceChildren(...roster.filter(agent => agent !== active).map(agent => {
       const label = node('label');
       const checkbox = node('input');
@@ -75,6 +102,33 @@
     }));
   }
 
+  function updateCounts() {
+    $('team-skills-count').textContent = active.skills.length;
+    $('team-tools-count').textContent = active.project_tools.length;
+  }
+
+  function renderSkills() {
+    const query = $('team-skill-search').value.trim().toLowerCase();
+    const matches = Object.entries(saved.available_skills)
+      .filter(([name, description]) => (name + ' ' + description).toLowerCase().includes(query))
+      .sort(([a], [b]) => Number(active.skills.includes(b)) - Number(active.skills.includes(a)));
+    $('team-skills').replaceChildren(...matches.map(([name, description]) => {
+      const label = node('label');
+      const checkbox = node('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = active.skills.includes(name);
+      checkbox.addEventListener('change', () => {
+        active.skills = checkbox.checked ? [...active.skills, name] : active.skills.filter(skill => skill !== name);
+        updateCounts();
+        changed();
+      });
+      label.append(checkbox, document.createTextNode(name + ' — ' + description));
+      return label;
+    }));
+    if (!matches.length) $('team-skills').textContent = 'No matching skills.';
+  }
+  $('team-skill-search').addEventListener('input', renderSkills);
+
   function renderRoles(leadName = lead.value, reviewerName = reviewer.value) {
     options(lead, [['', 'Choose lead'], ...roster.map(agent => [agent.name, agent.name])], leadName);
     const eligible = roster.filter(agent => agent.name !== lead.value && !agent.write_scope.length);
@@ -88,12 +142,35 @@
     controls();
   }
 
+  function renderTrust() {
+    const trust = saved?.trust;
+    const panel = $('team-trust');
+    panel.hidden = !trust || !trust.required || trust.trusted;
+    if (!panel.hidden) $('team-trust-list').textContent = trust.description;
+  }
+
+  $('team-trust-approve').addEventListener('click', async () => {
+    if (!saved?.trust) return;
+    if (dirty) { toast('Save or discard your team changes before approving commands.'); return; }
+    if (!window.confirm('Allow Glass to run the listed commands for this project?')) return;
+    try {
+      showTeam(await api('/api/team/trust', {sha256: saved.trust.sha256}), workflow.value);
+      toast('Commands approved for this project.');
+    } catch (error) { toast(error.message); }
+  });
+
   function showTeam(result, name = '') {
     saved = result;
-    roster = structuredClone(saved.agents);
-    active = roster.find(agent => agent.name === active?.name) || roster[0];
+    renderTrust();
+
     const editable = Object.entries(saved.workflows).filter(([, spec]) => spec.type !== 'swarm');
     options(workflow, [['', 'Create workflow'], ...editable.map(([key]) => [key, key])], name);
+    selectedWorkflow = workflow.value;
+    if (state?.root && selectedWorkflow) localStorage.setItem('glass.workflow.' + state.root, selectedWorkflow);
+    const spec = saved.workflows[selectedWorkflow];
+    otherAgents = spec ? saved.agents.filter(agent => !spec.members.includes(agent.name)) : [];
+    roster = structuredClone(saved.agents.filter(agent => !otherAgents.includes(agent)));
+    active = roster.find(agent => agent.name === (spec?.worker || spec?.agent)) || roster[0];
     dirty = false;
     promptDraft = false;
     draftSummary.hidden = true;
@@ -112,7 +189,9 @@
     status.textContent = 'Loading agent definitions…';
     try {
       const result = await api('/api/team');
-      showTeam(result, workflow.value || Object.keys(result.workflows).find(name => result.workflows[name].type !== 'swarm'));
+      const last = workflow.value || (state?.root && localStorage.getItem('glass.workflow.' + state.root));
+      const editable = Object.keys(result.workflows).filter(name => result.workflows[name].type !== 'swarm');
+      showTeam(result, editable.includes(last) ? last : editable[0]);
       const current = await api('/api/team/draft');
       if (current && ['running', 'cancelling'].includes(current.status)) {
         await watchDraft(current);
@@ -125,14 +204,14 @@
 
   function addAgents(source) {
     const count = $('team-count-add').valueAsNumber;
-    if (!Number.isInteger(count) || count < 1 || count + roster.length > saved.max_agents) {
+    if (!Number.isInteger(count) || count < 1 || count + roster.length + otherAgents.length > saved.max_agents) {
       toast('Enter a count that keeps the roster within ' + saved.max_agents + ' agents.');
       return;
     }
-    const template = source || {backend: 'claude-sdk', model: null, instructions: '', write_scope: [], peers: []};
+    const template = source || {backend: 'claude-sdk', model: null, instructions: '', write_scope: [], peers: [], skills: [], project_tools: []};
     let index = 1;
     for (let added = 0; added < count; added++) {
-      while (roster.some(agent => agent.name === 'agent-' + index)) index++;
+      while ([...otherAgents, ...roster].some(agent => agent.name === 'agent-' + index)) index++;
       const agent = {...structuredClone(template), name: 'agent-' + index++};
       roster.push(agent);
       if (added === 0) active = agent;
@@ -162,7 +241,7 @@
     const previous = active.name;
     const name = e.target.value.trim();
     if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(name) || name === 'controller' ||
-        roster.some(agent => agent !== active && agent.name === name)) {
+        [...otherAgents, ...roster].some(agent => agent !== active && agent.name === name)) {
       toast('Choose a unique agent name beginning with a letter.');
       e.target.value = previous;
       return;
@@ -180,12 +259,19 @@
       if (field === 'write_scope') active[field] = value.split(',').map(path => path.trim()).filter(Boolean);
       else if (field === 'model') active[field] = value.trim() || null;
       else active[field] = value;
-      if (field === 'backend') renderRoster();
+      if (field === 'backend') {
+        active.model = null;
+        modelPicker('team-model', active.backend);
+        renderRoster();
+      }
       if (field === 'write_scope') renderRoles();
       changed();
     });
   }
-  workflow.addEventListener('change', chooseWorkflow);
+  workflow.addEventListener('change', () => {
+    if (dirty && !window.confirm('Discard unsaved team changes?')) { workflow.value = selectedWorkflow; return; }
+    showTeam(saved, workflow.value);
+  });
   lead.addEventListener('change', () => { renderRoles(); changed(); });
   reviewer.addEventListener('change', changed);
   $('team-workflow-name').addEventListener('input', changed);
@@ -214,9 +300,11 @@
   function applyDraft(result) {
     if (result.revision !== saved.revision) throw new Error('Agent definitions changed. Reload Teams before drafting.');
     if (saved.agents.length + result.agents.length > saved.max_agents) throw new Error('The draft would exceed the roster limit.');
-    roster = [...structuredClone(saved.agents), ...result.agents];
+    otherAgents = saved.agents;
+    roster = result.agents;
     active = roster.find(agent => agent.name === result.workflow.lead);
     workflow.value = '';
+    selectedWorkflow = '';
     $('team-workflow-new').hidden = false;
     $('team-workflow-name').value = result.workflow.name;
     renderRoles(result.workflow.lead, result.workflow.reviewer);
@@ -225,6 +313,11 @@
     draftSummary.textContent = result.summary + ' Review the draft, then save it before launching.';
     draftSummary.hidden = false;
     renderRoster();
+    if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      [...$('team-roster').children].slice(0, 12).forEach((row, i) =>
+        row.animate([{opacity: 0, translate: '0 5px'}, {opacity: 1, translate: '0 0'}],
+          {duration: 210, delay: i * 22, fill: 'backwards'}));
+    }
     renderAgent();
   }
 
@@ -285,7 +378,7 @@
     status.textContent = '';
     try {
       await watchDraft(await api('/api/team/draft', {
-        goal, mode: $('team-draft-mode').value, provider: $('team-draft-provider').value, backends,
+        goal, mode: $('team-draft-mode').value, provider: draftProvider.value, model: draftModel.value, backends,
       }));
     } catch (error) {
       status.textContent = dirty ? 'Unsaved changes' : '';
@@ -315,7 +408,7 @@
     pending = true;
     controls();
     try {
-      const result = await api('/api/team', {revision: saved.revision, agents: roster,
+      const result = await api('/api/team', {revision: saved.revision, agents: [...otherAgents, ...roster],
         workflow: {name, lead: lead.value, reviewer: reviewer.value}});
       showTeam(result, name);
       toast('Team saved.');

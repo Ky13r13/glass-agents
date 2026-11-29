@@ -63,20 +63,34 @@ def git_state(root):
             "status": status.stdout.decode(errors="replace").strip() if status else "unknown"}
 
 
-def inventory(root, cfg=None):
+def candidate_paths(root, cfg):
+    """Return (sorted project paths, tracked paths). Git's view is used when available."""
+    git = run_command(["git", "ls-files", "-c", "-o", "--exclude-standard", "-t", "-z"], root)
+    if git and git.returncode == 0:
+        candidates, tracked = set(), set()
+        for entry in git.stdout.decode(errors="replace").split("\0"):
+            if len(entry) < 3:
+                continue
+            tag, rel = entry[0], entry[2:]
+            candidates.add(rel)
+            if tag != "?":
+                tracked.add(rel)
+        return sorted(candidates), tracked
+    candidates = []
+    for folder, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not is_link(Path(folder) / d))
+        candidates.extend((Path(folder) / n).relative_to(root).as_posix() for n in sorted(names))
+        if len(candidates) > cfg["max_files"] * 3:
+            break
+    return candidates, set()
+
+
+def inventory(root, cfg=None, candidates=None):
     cfg = cfg or load_config(root)
     ignore = root / ".agentctlignore"
     patterns = [x.strip() for x in read_text(ignore).splitlines() if x.strip() and not x.startswith("#")] if ignore.is_file() else []
-    git = run_command(["git", "ls-files", "-c", "-o", "--exclude-standard", "-z"], root)
-    if git and git.returncode == 0:
-        candidates = sorted(set(git.stdout.decode(errors="replace").split("\0")) - {""})
-    else:
-        candidates = []
-        for folder, dirs, names in os.walk(root, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not is_link(Path(folder) / d))
-            candidates.extend((Path(folder) / n).relative_to(root).as_posix() for n in sorted(names))
-            if len(candidates) > cfg["max_files"] * 3:
-                break
+    if candidates is None:
+        candidates = candidate_paths(root, cfg)[0]
     files, omitted, total = [], Counter(), 0
     for index, rel in enumerate(candidates):
         if len(files) >= cfg["max_files"]:
@@ -449,14 +463,124 @@ def guidance_sources(root):
     return result
 
 
+# Files that change what Glass or Git will execute. Any change to one during an agent
+# run is an integrity failure, whatever the agent's write scope says.
+PROTECTED_STATE = ("agents.json", "config.toml", "dashboard-settings.json", ".gitignore")
+OBSERVED_LIMIT = 50000
+OBSERVED_HASH_FILE = 1024 * 1024
+OBSERVED_HASH_TOTAL = 64 * 1024 * 1024
+
+
+def file_signature(path, hash_content=True):
+    if is_link(path):
+        try:
+            return "link:" + os.readlink(path)
+        except OSError:
+            return "link:?"
+    info = path.stat()
+    if hash_content and info.st_size <= OBSERVED_HASH_FILE:
+        return "sha256:" + digest(path.read_bytes())
+    return f"stat:{info.st_size}:{info.st_mtime_ns}"
+
+
+def git_common_dir(root):
+    result = run_command(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], root)
+    if not result or result.returncode:
+        return None
+    path = Path(result.stdout.decode(errors="replace").strip())
+    return path if path.is_dir() else None
+
+
+def protected_files(root):
+    """Signatures for Glass configuration, Git configuration and Git hooks."""
+    found = {}
+
+    def add(label, path):
+        try:
+            if is_link(path) or path.is_file():
+                found[label] = file_signature(path)
+        except OSError:
+            found[label] = "unreadable"
+
+    for name in PROTECTED_STATE:
+        add(".agentctl/" + name, root / ".agentctl" / name)
+    add(".agentctlignore", root / ".agentctlignore")
+    common = git_common_dir(root)
+    if common:
+        add(".git/config", common / "config")
+        add(".git/info/exclude", common / "info" / "exclude")
+        hooks = common / "hooks"
+        if hooks.is_dir() and not is_link(hooks):
+            for index, hook in enumerate(sorted(hooks.rglob("*"))):
+                if index >= 500:
+                    found[".git/hooks/[more than 500 entries]"] = "truncated"
+                    break
+                if is_link(hook) or hook.is_file():
+                    add(".git/hooks/" + hook.relative_to(hooks).as_posix(), hook)
+        elif is_link(hooks):
+            add(".git/hooks", hooks)
+    return found
+
+
+def observed_files(root, candidates, tracked, text_hashes):
+    """Signatures for project files the text scanner skips: any type, any size.
+
+    Text files already hashed by the scanner are not repeated. Glass's own state
+    directory is covered by protected_files, and untracked dependency or build
+    folders (node_modules, .venv, build, ...) are left out to avoid noise.
+    """
+    found, hashed, omitted = {}, 0, 0
+    for rel in candidates:
+        if rel in text_hashes:
+            continue
+        parts = Path(rel).parts
+        if not parts or parts[0] == ".agentctl" or ".." in parts:
+            continue
+        if rel not in tracked and any(part in SKIP_DIRS for part in parts):
+            continue
+        if len(found) >= OBSERVED_LIMIT:
+            omitted += 1
+            continue
+        path = root / rel
+        try:
+            if not is_link(path) and not path.is_file():
+                continue
+            size = 0 if is_link(path) else path.stat().st_size
+            hash_content = not secret_path(rel) and size <= OBSERVED_HASH_FILE and hashed + size <= OBSERVED_HASH_TOTAL
+            found[rel] = file_signature(path, hash_content)
+            if hash_content:
+                hashed += size
+        except OSError:
+            found[rel] = "unreadable"
+    return found, omitted
+
+
 def snapshot(root, cfg):
-    scan = inventory(root, cfg)
+    candidates, tracked = candidate_paths(root, cfg)
+    scan = inventory(root, cfg, candidates)
     hashes = {x["path"]: x["sha256"] for x in scan["files"]}
-    return {"git": scan["git"], "files": hashes, "fingerprint": digest(json.dumps(hashes, sort_keys=True)), "omitted": scan["omitted"]}
+    observed, observed_omitted = observed_files(root, candidates, tracked, hashes)
+    result = {"git": scan["git"], "files": hashes, "fingerprint": digest(json.dumps(hashes, sort_keys=True)),
+              "omitted": scan["omitted"], "observed": observed, "protected": protected_files(root)}
+    if observed_omitted:
+        result["observed_omitted"] = observed_omitted
+    return result
 
 
 def changed_since(before, after):
+    """Compare snapshots. Covers scanned text, other project files and protected files.
+
+    Records written before observed/protected tracking existed fall back to text-only comparison.
+    """
     old, new = before.get("files", {}), after.get("files", {})
-    return {"added": sorted(set(new) - set(old)), "removed": sorted(set(old) - set(new)),
-            "changed": sorted(p for p in set(old) & set(new) if old[p] != new[p]),
-            "commit_changed": before.get("git", {}).get("commit") != after.get("git", {}).get("commit")}
+    if "observed" in before and "observed" in after:
+        old = {**before["observed"], **old}
+        new = {**after["observed"], **new}
+    result = {"added": sorted(set(new) - set(old)), "removed": sorted(set(old) - set(new)),
+              "changed": sorted(p for p in set(old) & set(new) if old[p] != new[p]),
+              "commit_changed": before.get("git", {}).get("commit") != after.get("git", {}).get("commit"),
+              "protected": []}
+    if "protected" in before and "protected" in after:
+        a, b = before["protected"], after["protected"]
+        result["protected"] = sorted(p for p in set(a) | set(b) if a.get(p) != b.get(p))
+    return result

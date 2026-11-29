@@ -143,7 +143,7 @@ function buildFlow(job) {
   add('you', {label: 'You', sub: 'operator', kind: 'operator', depth: 0});
   if (job.backend !== 'claude-sdk') {
     const info = job.connection || {};
-    add('agent', {label: job.name, sub: (BACKENDS[job.backend] || job.backend) + ' · ' + (job.model || info.model || 'default model'),
+    add('agent', {label: job.name, sub: jobModel(job),
       kind: 'agent', status: job.status, depth: 1, portrait: jobPortraitId(job), task: job.goal, single: true});
     add('provider', {label: info.provider || PROVIDERS[job.backend] || 'Provider', sub: info.endpoint ? clip(info.endpoint, 26) : 'model API', kind: 'provider', depth: 2, status: running ? 'running' : 'idle'});
     link('you', 'agent', 'task', {open: running, text: job.goal});
@@ -284,7 +284,7 @@ function buildFlow(job) {
   for (const [id, call] of latestCalls) {
     const n = nodes.get(id);
     if (call.task) n.task = call.task;
-    if (call.backend) n.sub = agentModel(call.backend, call.model);
+    if (call.backend) n.sub = agentModel(call.backend, modelLabel(call.model, call.reported_model));
     if (!n.dropped) n.status = call.status;
   }
   for (const n of nodes.values()) {
@@ -295,6 +295,22 @@ function buildFlow(job) {
 }
 function agentModel(backend, model) {
   return [backend === 'claude-sdk' ? 'Claude SDK' : BACKENDS[backend] || backend, model].filter(Boolean).join(' · ');
+}
+function modelLabel(configured, reported) {
+  if (reported) return reported;
+  if (configured && configured !== 'CLI default') return configured + ' (configured)';
+  return 'Model unreported';
+}
+function jobModel(job) {
+  const run = job.run || {};
+  if (job.backend !== 'claude-sdk') {
+    return agentModel(job.backend, modelLabel(job.model || job.connection?.model, run.reported_model));
+  }
+  const lead = run.lead || job.lead;
+  if (!lead) return 'Managed team · per-agent models';
+  const calls = Object.values(run.agent_activity || {}).filter(call => call.name === lead.name);
+  const current = calls.sort((a, b) => (b.started || '').localeCompare(a.started || ''))[0];
+  return 'Lead · ' + agentModel(lead.backend, modelLabel(current?.model || lead.model, current?.reported_model));
 }
 function isAgent(n) { return ['agent', 'candidate', 'critic'].includes(n.kind); }
 function layoutFlow(graph) {
@@ -466,9 +482,12 @@ function renderDetail() {
   const canContinue = finishedStates.has(job.status);
   $('detail-name').textContent = job.name;
   setPortrait($('detail-avatar'), jobPortraitId(job), job.status);
-  $('detail-subtitle').textContent = (BACKENDS[job.backend] || job.backend) + ' · ' + (job.model || 'default model') + ' · ' + elapsed(job);
+  $('detail-subtitle').textContent = jobModel(job) + ' · ' + elapsed(job);
   $('detail-status').replaceWith(Object.assign(badge(job.status), {id: 'detail-status'}));
   $('stop-agent').hidden = !!job.external || (!running && job.status !== 'queued');
+  $('change-run-access').hidden = !!job.external || !(
+    (job.backend === 'codex' && ['queued', 'preparing', 'running'].includes(job.status)) ||
+    (job.status === 'running' && ['single', 'feedback'].includes(job.run?.workflow_type)));
   $('repeat-agent').hidden = !canContinue;
   const liveMessage = job.backend === 'claude-sdk' && running && !!job.run_id;
   $('followup-text').disabled = !liveMessage && (!canContinue || !!job.external);
@@ -502,7 +521,9 @@ function renderTeam(job) {
   for (const call of calls) {
     const card = node('div', 'managed-agent'), head = node('div', 'managed-agent-heading');
     head.append(node('strong', '', call.name), badge(call.status));
-    card.append(head, node('p', 'info-caption', [call.backend, call.model || 'default model', 'from ' + (call.parent || 'controller')].join(' · ')));
+    card.append(head, node('p', 'info-caption', agentModel(call.backend, modelLabel(call.model, call.reported_model)) + ' · from ' + (call.parent || 'controller')));
+    if (Array.isArray(call.write_scope)) card.append(node('p', 'info-caption', call.write_scope.length ?
+      'Write scope: ' + call.write_scope.join(', ') : 'Read-only'));
     if (call.task) card.append(node('p', 'call-task', clip(call.task, 400)));
     if (call.error) card.append(node('p', 'error-text', call.error));
     block.append(card);
@@ -559,8 +580,8 @@ function renderJobConnections(job) {
   infoRow(block, 'Working directory', state.root);
   infoRow(block, 'Executable', run.argv ? run.argv[0] : state.settings[job.backend + '_bin'] || job.backend);
   infoRow(block, 'Process ID', activeStates.has(job.status) ? run.pid || 'Starting' : run.pid ? run.pid + ' (finished)' : 'Not started');
-  infoRow(block, 'Provider', info.provider);
-  infoRow(block, 'Model', info.model);
+  if (job.backend !== 'claude-sdk') infoRow(block, 'Provider', info.provider);
+  infoRow(block, 'Model', jobModel(job));
   infoRow(block, 'Endpoint', info.endpoint || 'Resolved inside the CLI');
   infoRow(block, 'Access', job.backend === 'opencode' ? 'OpenCode permissions · exclusive' : job.permission);
   infoRow(block, 'Native session', run.thread_id);
@@ -645,7 +666,7 @@ function renderConnections(force = false) {
     card.append(head);
     const label = node('label', 'field', 'Executable path'), input = node('input');
     input.value = state.settings[backend.id + '_bin']; input.required = true; input.disabled = state.demo;
-    label.append(input); card.append(label);
+    label.append(input); card.append(label, node('small', 'muted', 'Saved for your user account, not in the project, so a repository cannot change it.'));
     const output = node('div', 'probe-output'); output.hidden = true;
     const actions = node('div', 'connection-buttons');
     const save = node('button', 'button primary small', 'Save'); save.disabled = state.demo;
@@ -658,7 +679,7 @@ function renderConnections(force = false) {
     actions.append(save, probe); card.append(actions, output);
     card.addEventListener('submit', async e => {
       e.preventDefault();
-      try { await api('/api/settings', {[backend.id + '_bin']: input.value}); connectionsKey = ''; await refresh(); toast('Saved.'); }
+      try { await api('/api/settings', {[backend.id + '_bin']: input.value}); modelCatalogs.clear(); connectionsKey = ''; await refresh(); toast('Saved.'); }
       catch (error) { toast(error.message); }
     });
     const info = backend.connection || {};
@@ -754,7 +775,45 @@ async function refresh() {
 }
 
 /* ---------- Launch & controls ---------- */
-function accessOptions() {
+const modelCatalogs = new Map();
+function modelPicker(id, backend, selected = '') {
+  const select = $(id), load = $(id + '-load'), status = $(id + '-status');
+  const request = Symbol();
+  select.catalogRequest = request;
+  function render(models, current) {
+    const defaultLabel = id === 'launch-model' && backend === 'claude-sdk' ? 'Per-agent settings' : 'Runtime default';
+    select.replaceChildren(new Option(defaultLabel, ''));
+    for (const model of models) select.add(new Option(model.label, model.id));
+    if (current && !models.some(model => model.id === current)) select.add(new Option(current + ' (saved selection)', current));
+    select.value = current || '';
+  }
+  const cached = modelCatalogs.get(backend);
+  render(cached || [], selected);
+  status.textContent = cached?.length === 0 ? 'The runtime listed no models.' : '';
+  load.textContent = cached ? 'Refresh models' : 'Load models';
+  load.disabled = false;
+  load.onclick = async () => {
+    load.disabled = true;
+    status.textContent = 'Loading models…';
+    try {
+      const {models} = await api('/api/models', {backend});
+      if (select.catalogRequest !== request) return;
+      modelCatalogs.set(backend, models);
+      render(models, select.value);
+      status.textContent = models.length ? '' : 'The runtime listed no models.';
+      load.textContent = 'Refresh models';
+    } catch (error) {
+      if (select.catalogRequest === request) {
+        modelCatalogs.delete(backend);
+        render([], select.value);
+        status.textContent = error.message;
+      }
+    } finally {
+      if (select.catalogRequest === request) load.disabled = false;
+    }
+  };
+}
+function accessOptions(model = '') {
   const backend = $('launch-backend').value, select = $('launch-permission');
   select.replaceChildren();
   const options = backend === 'claude-sdk' ? [['workspace-write', 'Scopes from agents.json']] : backend === 'opencode' ? [['workspace-write', 'OpenCode permissions · exclusive']] :
@@ -763,17 +822,18 @@ function accessOptions() {
   for (const [value, text] of options) { const option = node('option', '', text); option.value = value; select.append(option); }
   $('launch-note').textContent = backend === 'claude-sdk' ? 'Runs a workflow from .agentctl/agents.json (feedback loop or swarm).' :
     backend === 'opencode' ? 'Uses your OpenCode permissions; runs alone in this project.' : 'Uses your existing CLI login. Writers run one at a time.';
+  modelPicker('launch-model', backend, model);
 }
 function openLaunch(job) {
   $('launch-form').reset(); $('launch-name').disabled = false; $('launch-backend').disabled = false;
   $('launch-submit').textContent = 'Launch';
   if (job) {
     $('launch-name').value = job.name; $('launch-goal').value = job.goal;
-    $('launch-backend').value = job.backend; $('launch-model').value = job.model || '';
+    $('launch-backend').value = job.backend;
     $('launch-includes').value = (job.includes || []).join('\n');
     if (job.backend === 'claude-sdk') { $('launch-workflow').value = 'managed:' + (job.agent_workflow || 'default'); $('launch-backend').disabled = true; }
   }
-  accessOptions();
+  accessOptions(job?.model || '');
   if (job) $('launch-permission').value = job.permission;
   $('launch-dialog').showModal(); setTimeout(() => $('launch-goal').focus(), 20);
 }
@@ -818,7 +878,7 @@ $('inspector-message').addEventListener('click', () => {
   $('message-recipient').value = focus.label;
   $('followup-text').focus();
 });
-$('launch-backend').addEventListener('change', accessOptions);
+$('launch-backend').addEventListener('change', () => accessOptions());
 $('launch-workflow').addEventListener('change', () => {
   const value = $('launch-workflow').value, managed = value.startsWith('managed:');
   $('launch-name').disabled = !!value && !managed;
@@ -844,6 +904,57 @@ $('launch-form').addEventListener('submit', async e => {
 $('stop-agent').addEventListener('click', async () => {
   try { await api('/api/cancel', {id: selected}); await refresh(); toast('Stop requested.'); } catch (error) { toast(error.message); }
 });
+let accessPlan, accessJob;
+$('change-run-access').addEventListener('click', async () => {
+  const id = selected;
+  try {
+    const plan = await api('/api/run-access?id=' + encodeURIComponent(id));
+    if (id !== selected) return;
+    if (plan.kind === 'managed' && !plan.agents.length) {
+      toast('This run has no agents with editable write access.');
+      return;
+    }
+    accessJob = id;
+    accessPlan = plan;
+    const select = $('run-access-agent');
+    $('run-access-agent-field').hidden = plan.kind !== 'managed';
+    select.replaceChildren(...(plan.agents || []).map(agent => new Option(agent.name, agent.name)));
+    if (plan.agents?.some(agent => agent.name === focus?.label)) select.value = focus.label;
+    if (plan.kind === 'managed') select.dispatchEvent(new Event('change'));
+    else $('run-access-scope').value = plan.scope.join('\n');
+    $('run-access-error').hidden = true;
+    $('run-access-save').textContent = plan.kind === 'restart' ? 'Stop & rerun' : 'Save access';
+    $('run-access-note').textContent = plan.kind === 'managed' ?
+      'Applies at the agent’s next invocation in this run. Codex uses a workspace sandbox and Glass audits the narrower scope.' :
+      plan.kind === 'restart' ?
+        'Starts a fresh run with a new sandbox after this run stops. Existing file changes are kept. Narrower paths are audited after the run.' :
+        'Applies when the queued run starts. Codex uses a workspace sandbox and Glass audits any narrower paths afterward.';
+    $('run-access-dialog').showModal();
+  } catch (error) { toast(error.message); }
+});
+$('run-access-agent').addEventListener('change', () => {
+  const agent = accessPlan.agents.find(item => item.name === $('run-access-agent').value);
+  $('run-access-scope').value = agent.scope.join('\n');
+});
+$('run-access-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const save = $('run-access-save');
+  if (save.disabled) return;
+  save.disabled = true;
+  $('run-access-error').hidden = true;
+  try {
+    const result = await api('/api/run-access', {id: accessJob, agent: $('run-access-agent').value,
+      scope: $('run-access-scope').value.split('\n').map(value => value.trim()).filter(Boolean),
+      restart: accessPlan.kind === 'restart'});
+    if (result.job_id) { selected = result.job_id; focus = null; }
+    $('run-access-dialog').close();
+    await refresh();
+    toast(result.message);
+  } catch (error) {
+    $('run-access-error').textContent = error.message;
+    $('run-access-error').hidden = false;
+  } finally { save.disabled = false; }
+});
 $('followup-text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('followup-form').requestSubmit(); } });
 $('followup-form').addEventListener('submit', async e => {
   e.preventDefault(); $('followup-send').disabled = true;
@@ -865,7 +976,23 @@ $('project-info').addEventListener('click', async () => {
 });
 document.addEventListener('keydown', e => {
   const tag = document.activeElement.tagName;
-  if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && !$('launch-dialog').open && !$('artifact-dialog').open) openLaunch();
+  if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && !document.querySelector('dialog[open]')) openLaunch();
 });
 $('glass-mascot').append(brandPortrait());
 refresh(); setInterval(refresh, 1000);
+
+const fluidPointer = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
+document.addEventListener('pointermove', event => {
+  if (!fluidPointer.matches) return;
+  const target = event.target.closest('.team-agent, .button.secondary');
+  if (!target) return;
+  const box = target.getBoundingClientRect();
+  target.style.setProperty('--reveal-x', (event.clientX - box.left) + 'px');
+  target.style.setProperty('--reveal-y', (event.clientY - box.top) + 'px');
+});
+document.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || !fluidPointer.matches) return;
+  const target = event.target.closest('button:not(:disabled)');
+  if (target) target.animate([{scale: '1'}, {scale: '.97', offset: .25}, {scale: '1.012', offset: .7}, {scale: '1'}],
+    {duration: 230, easing: 'ease-out'});
+});

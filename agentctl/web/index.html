@@ -60,7 +60,7 @@
         <div id="selection-detail" hidden>
           <div class="detail-heading">
             <div class="detail-title"><span class="agent-avatar" id="detail-avatar" aria-hidden="true"></span><div><h2 id="detail-name">Agent</h2><div id="detail-subtitle" class="muted"></div></div></div>
-            <div class="detail-actions"><span id="detail-status" class="status"></span><button class="button danger small" id="stop-agent">Stop</button><button class="button secondary small" id="repeat-agent">Run again</button></div>
+            <div class="detail-actions"><span id="detail-status" class="status"></span><button class="button secondary small" id="change-run-access" hidden>Write access</button><button class="button danger small" id="stop-agent">Stop</button><button class="button secondary small" id="repeat-agent">Run again</button></div>
           </div>
           <div class="panel flow-panel">
             <div class="flow-head">
@@ -98,6 +98,12 @@
       <p id="team-progress-activity" class="muted"></p>
       <button type="button" class="button secondary small" id="team-draft-cancel" hidden>Cancel draft</button>
     </section>
+    <section id="team-trust" class="panel trust-panel" aria-label="Project commands awaiting approval" hidden>
+      <h2>Approve project commands</h2>
+      <p class="muted">This project's agents.json defines commands that Glass would run. Repositories can ship this file, so these commands run only after you approve them for this folder on this computer. Approving them is like running the project's own scripts.</p>
+      <pre id="team-trust-list" class="trust-list"></pre>
+      <button type="button" class="button primary" id="team-trust-approve">Approve these commands</button>
+    </section>
     <form id="team-form" hidden>
       <section class="team-brief" aria-label="Task prompt">
         <label class="field" for="team-goal">What do you want to build?</label>
@@ -105,6 +111,7 @@
         <div class="team-brief-options">
           <label class="field">Task type<select id="team-draft-mode"><option value="scaffold">Start a new project</option><option value="build">Change an existing project</option><option value="read-only">Read-only analysis</option></select></label>
           <label class="field">Draft with<select id="team-draft-provider"><option value="codex">Codex</option><option value="claude-sdk">Claude Code</option><option value="local">Ollama</option></select></label>
+          <div class="field"><label for="team-draft-model">Draft model</label><select id="team-draft-model"><option value="">Runtime default</option></select><button id="team-draft-model-load" class="button small secondary" type="button">Load models</button><small id="team-draft-model-status" role="status"></small></div>
           <fieldset id="team-draft-backends">
             <legend>Runtimes the team can use</legend>
             <label><input type="checkbox" value="codex" checked> Codex</label>
@@ -113,7 +120,7 @@
           </fieldset>
           <button type="button" class="button primary" id="team-draft">Draft team</button>
         </div>
-        <p class="muted">The selected provider receives the task description. Project work starts when you launch the team.</p>
+        <p class="muted">The planner receives the task, matching skill descriptions and resource names, and configured project tool descriptions. Project work starts when you launch the team.</p>
         <p class="muted" id="team-draft-summary" role="status" hidden></p>
       </section>
       <div class="team-layout">
@@ -135,10 +142,15 @@
               <label class="field">Runtime<select id="team-backend"><option value="claude-sdk">Claude</option><option value="codex">Codex</option><option value="local">Ollama</option><option value="opencode">OpenCode</option><option value="codex-local">Codex + Ollama</option></select></label>
             </div>
             <label class="field">Instructions<textarea id="team-instructions" maxlength="12000" rows="4"></textarea></label>
+            <details class="role-resources"><summary>Skills <span id="team-skills-count"></span></summary>
+              <label class="field">Find a skill<input type="search" id="team-skill-search" placeholder="Name or description"></label>
+              <div id="team-skills" class="team-peers"></div>
+            </details>
             <div class="form-grid">
-              <label class="field">Model override<input id="team-model" placeholder="Optional"></label>
+              <div class="field"><label for="team-model">Model</label><select id="team-model"><option value="">Runtime default</option></select><button id="team-model-load" class="button small secondary" type="button">Load models</button><small id="team-model-status" role="status"></small></div>
               <label class="field">Write access<input id="team-scope" placeholder="Blank for read-only, ** for whole project"></label>
             </div>
+            <details class="role-resources"><summary>Project tools <span id="team-tools-count"></span></summary><div id="team-tools" class="team-peers"></div></details>
             <h3>Can contact</h3>
             <p class="muted">Select who this agent can message or delegate to. Set the reverse connection separately.</p>
             <div id="team-peers" class="team-peers"></div>
@@ -172,13 +184,24 @@
       <label class="field">Access<select id="launch-permission"><option value="read-only">Read-only</option><option value="workspace-write">Can write · exclusive</option></select></label>
     </div>
     <label class="field">Workflow<select id="launch-workflow"><option value="">Single agent</option></select></label>
+    <div class="field"><label for="launch-model">Model</label><select id="launch-model"><option value="">Runtime default</option></select><button id="launch-model-load" class="button small secondary" type="button">Load models</button><small id="launch-model-status" role="status"></small></div>
     <details class="advanced"><summary>Advanced</summary>
       <label class="field">Name <span class="optional">optional</span><input id="launch-name" placeholder="e.g. CSV fixer" maxlength="100"></label>
-      <label class="field">Model <span class="optional">optional · CLI default</span><input id="launch-model" placeholder="OpenCode: provider/model · Codex: model name" maxlength="200"></label>
       <label class="field">Include files <span class="optional">one relative path per line</span><textarea id="launch-includes" rows="2" placeholder="src/export.py"></textarea></label>
     </details>
     <p id="launch-note" class="form-note"></p>
     <div class="modal-footer"><button type="button" class="button secondary" data-close="launch-dialog">Cancel</button><button class="button primary" id="launch-submit">Launch</button></div>
+  </form>
+</dialog>
+<dialog id="run-access-dialog" aria-labelledby="run-access-title">
+  <form id="run-access-form">
+    <div class="modal-heading"><h2 id="run-access-title">Write access</h2><button type="button" class="icon-button" data-close="run-access-dialog" aria-label="Close">×</button></div>
+    <label class="field" id="run-access-agent-field" hidden>Agent<select id="run-access-agent"></select></label>
+    <label class="field">Files the agent can write<textarea id="run-access-scope" rows="3" placeholder="For example, src/** and tests/** on separate lines"></textarea></label>
+    <p class="muted">Use one project-relative path or pattern per line. Leave blank for read-only. Use ** for the whole project.</p>
+    <p class="muted" id="run-access-note"></p>
+    <p class="error-text" id="run-access-error" role="alert" hidden></p>
+    <div class="modal-footer"><button type="button" class="button secondary" data-close="run-access-dialog">Cancel</button><button class="button primary" id="run-access-save">Save access</button></div>
   </form>
 </dialog>
 <dialog id="artifact-dialog"><div class="modal-heading"><h2 id="artifact-title">Artifact</h2><button class="icon-button" data-close="artifact-dialog" aria-label="Close">×</button></div><pre id="artifact-text"></pre></dialog>

@@ -1,10 +1,22 @@
 # Agent dashboard
 
-**Teams** edits the project's existing agent definitions and single-lead or feedback workflows. Describe the task, pick **Draft with**, select the eligible team runtimes, and use **Draft team**. The drafting provider receives the task in an isolated working directory and leaves project files alone. **Start a new project** includes scaffolding instructions for the approved run. The planner can propose up to 200 agents within the project's total 250-agent limit. Team members run as invoked by the lead, reviewer, or a permitted peer. Large rosters do not imply simultaneous execution.
+**Teams** edits the project's existing agent definitions and single-lead or feedback workflows. Describe the task, pick **Draft with**, select the eligible team runtimes, and use **Draft team**. The drafting provider receives the task in an isolated working directory and leaves project files alone. **Start a new project** includes scaffolding instructions for the approved run. The planner can propose up to 200 agents within the project's total 250-agent limit. The selected saved workflow shows its lead, reviewer if present, and reachable peers. The lead can have any role name. Team members run as invoked by the lead, reviewer, or a permitted peer. Results list the roles invoked and those that received no call. Large rosters do not imply simultaneous execution.
+
+**Draft team** uses the bundled DRAFT-SKILL guide, a task-matched shortlist from the skill catalog, example resource filenames, and names and descriptions of commands configured in the project's `.agentctl/agents.json`. Review **Skills**, **Project tools**, and **Can contact** for each role before saving. A delegate can load its assigned skill pages and call its assigned project commands on Claude, Codex, or Ollama. Command results appear in the run evidence.
+
+Use **Load models** beside the planner, role, or launch model selector to query that runtime. Select a returned name or keep the runtime default. Ollama lists installed tags, Claude uses its SDK initialization catalog, Codex uses its CLI model catalog, and OpenCode lists provider/model names. **Refresh models** repeats discovery after a connection or installation changes. Previously saved selections remain visible when absent from the current catalog.
 
 The draft progress area reports startup, drafting, and validation for the selected provider. Its timer measures elapsed time and tracks the most recent provider event. **Cancel draft** stops the planner. A draft that reaches its time limit displays an error and can be retried.
 
 The draft needs the optional managed-agent dependencies and a working runtime for the selected provider. Codex uses the configured CLI, Claude Code uses the Claude Agent SDK with its existing authentication, and Ollama uses the project's configured local model. For Ollama, smaller teams fit more readily into the configured output limit. Review the roles and write scopes before saving and launching. Use **Can contact** to grant outgoing message and delegation access. Queued messages are available on the recipient's next invocation or mailbox read.
+
+**Draft model** applies to the selected planner. Team members have their own **Model** field. **New agent** also accepts a model override for a standalone run.
+
+Details shows the lead’s runtime and configured model at launch. Each call shows the provider-reported model ID when available. “Model unreported” means Glass has neither an ID from the provider nor a configured model for that call.
+
+Claude team drafting uses the dashboard planner timeout. During execution, Glass tells Claude its workflow turn limit and prompts it to finish with structured output as the limit approaches. If Claude exhausts the limit, the workflow records a limit outcome.
+
+**Write access** on a managed feedback or single-agent run applies to the selected agent's next invocation in that run. An invocation already underway keeps its current scope. Workflow reviewers and Ollama agents stay read-only. A queued standalone Codex run can be updated before launch. Active standalone Codex runs use **Stop & rerun**, which keeps existing files and queues a fresh run with the new access. Codex's sandbox controls workspace-level access and Glass audits narrower paths after the invocation.
 
 Choose a run from the **Runs** list to open its communication map. On wide screens the list sits to the right of the map. **Activity**, **Results** and **Details** sit below the map. The top bar holds navigation, live counts and **New agent**.
 
@@ -170,7 +182,7 @@ For optimization and experiment tracking, existing projects to integrate at the 
 
 ## Local state and HTTP boundary
 
-The dashboard reuses the existing SQLite run store and artifacts. Its small additions inside the project's state directory are dashboard-settings.json, dashboard-jobs.json and dashboard.lock. No schema migration is required for existing runs. Older terminal runs appear in **History**.
+The dashboard reuses the existing SQLite run store and artifacts. Its small additions inside the project's state directory are dashboard-jobs.json and dashboard.lock. Connection settings (executable paths) are saved in the user-level Glass config, not the project; an existing project dashboard-settings.json is ignored. No schema migration is required for existing runs. Older terminal runs appear in **History**.
 
 The HTTP API requires a random session token, checks Host/Origin, serves no cross-origin API, and confines artifact previews to a fixed allowlist. The dashboard is a trusted local application capable of launching your CLIs and explicit checks. Do not expose it as a public service.
 
