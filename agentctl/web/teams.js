@@ -14,11 +14,21 @@
   const draftProvider = $('team-draft-provider');
   const draftModel = $('team-draft-model');
   const draftModels = new Map();
+  const library = '@agents';
+  const agentFields = ['backend', 'model', 'instructions', 'write_scope', 'skills', 'tool_transport'];
+  const importFile = $('team-import-file');
+  const runtimes = [...$('team-draft-backends').querySelectorAll('input')];
   let otherAgents = [], selectedWorkflow = '';
-  let reserveAgents = new Set();
+  let reserveAgents = new Set(), excludedAgents = new Set();
   let watchingDraft = null;
+  let previousProvider = draftProvider.value;
   draftModel.addEventListener('input', () => draftModels.set(draftProvider.value, draftModel.value));
   draftProvider.addEventListener('change', () => {
+    const checked = runtimes.filter(input => input.checked);
+    if (checked.length === 1 && checked[0].value === previousProvider) {
+      for (const input of runtimes) input.checked = input.value === draftProvider.value;
+    }
+    previousProvider = draftProvider.value;
     modelPicker(draftModel.id, draftProvider.value, draftModels.get(draftProvider.value));
   });
 
@@ -32,9 +42,13 @@
   function controls() {
     form.inert = pending;
     $('team-reload').disabled = pending;
-    $('team-run').disabled = dirty || !workflow.value || pending;
-    $('team-copy').disabled = !active || roster.length + otherAgents.length === saved?.max_agents;
-    $('team-add').disabled = !saved || roster.length + otherAgents.length === saved.max_agents;
+    $('team-run').disabled = dirty || !saved?.workflows[workflow.value] || pending;
+    const full = !saved || roster.length + otherAgents.length >= saved.max_agents;
+    $('team-copy').disabled = !active || full;
+    $('team-add').disabled = $('team-import').disabled = full;
+    $('team-schedule').hidden = !state?.scheduling;
+    $('schedule-overview').hidden = !state?.scheduling;
+    $('team-schedule').disabled = dirty || !active || !saved.agents.some(agent => agent.name === active.name);
   }
 
   function changed() {
@@ -47,7 +61,8 @@
 
   function renderRoster() {
     $('team-count').textContent = roster.length + (roster.length === 1 ? ' role' : ' roles');
-    $('team-count-add').max = saved.max_agents - roster.length - otherAgents.length;
+    $('team-existing-field').hidden = workflow.value === library || !otherAgents.length;
+    options($('team-existing'), [['', 'Choose an agent'], ...otherAgents.map(agent => [agent.name, agent.name])], '');
     $('team-roster').replaceChildren(...roster.map(agent => {
       const row = button('', 'team-agent', () => {
         active = agent;
@@ -65,6 +80,7 @@
   function renderAgent() {
     $('team-editor').hidden = !active;
     $('team-no-agent').hidden = !!active;
+    $('team-remove').hidden = workflow.value === library;
     controls();
     if (!active) return;
     $('team-agent-name').value = active.name;
@@ -154,7 +170,7 @@
 
   function chooseWorkflow() {
     const spec = saved.workflows[workflow.value];
-    $('team-workflow-new').hidden = !!spec;
+    $('team-workflow-new').hidden = !!workflow.value;
     renderRoles(spec?.agent || spec?.worker || '', spec?.reviewer || '');
     controls();
   }
@@ -181,12 +197,19 @@
     renderTrust();
 
     const editable = Object.entries(saved.workflows).filter(([, spec]) => spec.type !== 'swarm');
-    options(workflow, [['', 'Create workflow'], ...editable.map(([key]) => [key, key])], name);
+    options(workflow, [['', 'New team'], ...editable.map(([key]) => [key, key]), [library, 'Agent library']], name);
     selectedWorkflow = workflow.value;
     if (state?.root && selectedWorkflow) localStorage.setItem('glass.workflow.' + state.root, selectedWorkflow);
     const spec = saved.workflows[selectedWorkflow];
+    const inLibrary = selectedWorkflow === library;
+    $('team-task').hidden = $('team-roles').hidden = inLibrary;
+    $('team-edit-title').textContent = inLibrary ? 'Project agents' : 'Edit team';
+    $('team-edit').open = !spec;
+    $('team-save').textContent = inLibrary ? 'Save agents' : 'Save team';
+    $('team-draft-options').open = !selectedWorkflow;
     reserveAgents = new Set(spec?.reserve_agents);
-    otherAgents = spec ? saved.agents.filter(agent => !spec.members.includes(agent.name)) : [];
+    excludedAgents = new Set(spec?.excluded_agents);
+    otherAgents = inLibrary ? [] : saved.agents.filter(agent => !spec?.members.includes(agent.name));
     roster = structuredClone(saved.agents.filter(agent => !otherAgents.includes(agent)));
     active = roster.find(agent => agent.name === (spec?.worker || spec?.agent)) || roster[0];
     dirty = false;
@@ -209,7 +232,7 @@
       const result = await api('/api/team');
       const last = workflow.value || (state?.root && localStorage.getItem('glass.workflow.' + state.root));
       const editable = Object.keys(result.workflows).filter(name => result.workflows[name].type !== 'swarm');
-      showTeam(result, editable.includes(last) ? last : editable[0]);
+      showTeam(result, last === library || editable.includes(last) ? last : editable[0]);
       const current = await api('/api/team/draft');
       if (current && ['running', 'cancelling'].includes(current.status)) {
         await watchDraft(current);
@@ -220,20 +243,25 @@
     } finally { pending = false; controls(); }
   }
 
-  function addAgents(source) {
-    const count = $('team-count-add').valueAsNumber;
-    if (!Number.isInteger(count) || count < 1 || count + roster.length + otherAgents.length > saved.max_agents) {
-      toast('Enter a count that keeps the roster within ' + saved.max_agents + ' agents.');
+  function addAgent(source, base = 'agent') {
+    if (roster.length + otherAgents.length >= saved.max_agents) {
+      toast('The project has reached its limit of ' + saved.max_agents + ' agents.');
       return;
     }
     const template = source || {backend: 'claude-sdk', model: null, instructions: '', write_scope: [], peers: [], skills: [], project_tools: []};
-    let index = 1;
-    for (let added = 0; added < count; added++) {
-      while ([...otherAgents, ...roster].some(agent => agent.name === 'agent-' + index)) index++;
-      const agent = {...structuredClone(template), name: 'agent-' + index++};
-      roster.push(agent);
-      if (added === 0) active = agent;
+    const names = new Set([...otherAgents, ...roster].map(agent => agent.name));
+    let name = base;
+    for (let index = 2; names.has(name); index++) {
+      const suffix = '-' + index;
+      name = base.slice(0, 40 - suffix.length) + suffix;
     }
+    includeAgent({...structuredClone(template), name});
+  }
+
+  function includeAgent(agent) {
+    active = agent;
+    roster.push(agent);
+    excludedAgents.delete(agent.name);
     changed();
     renderRoster();
     renderRoles(lead.value || active.name);
@@ -243,11 +271,59 @@
 
   document.querySelector('[data-view="teams"]').addEventListener('click', () => { if (!saved) loadTeam(); });
   $('team-reload').addEventListener('click', loadTeam);
-  $('team-add').addEventListener('click', () => addAgents());
-  $('team-copy').addEventListener('click', () => addAgents(active));
+  $('team-add').addEventListener('click', () => addAgent());
+  $('team-copy').addEventListener('click', () => addAgent(active, active.name));
+  $('team-existing').addEventListener('change', event => {
+    const agent = otherAgents.find(item => item.name === event.target.value);
+    if (!agent) return;
+    otherAgents = otherAgents.filter(item => item !== agent);
+    includeAgent(structuredClone(agent));
+    if (lead.value !== agent.name && !roster.some(item => item.peers.includes(agent.name))) {
+      toast('Assign a role or connect this agent to a teammate before saving.');
+    }
+  });
+  $('team-import').addEventListener('click', () => importFile.click());
+  importFile.addEventListener('change', async () => {
+    const file = importFile.files[0];
+    importFile.value = '';
+    if (!file || pending) return;
+    pending = true;
+    controls();
+    try {
+      if (file.size > 65536) throw new Error('Choose a Glass agent JSON file under 64 KiB.');
+      const portable = await api('/api/team/agent-file', JSON.parse(await file.text()));
+      addAgent({...portable.agent, peers: [], project_tools: []}, portable.name);
+      toast('Review the imported instructions and write access, then save.');
+    } catch (error) { toast(error.message); }
+    finally {
+      pending = false;
+      controls();
+      $('team-agent-name').focus();
+    }
+  });
+  $('team-export').addEventListener('click', async () => {
+    const agent = Object.fromEntries(agentFields.filter(field => active[field] !== undefined)
+      .map(field => [field, active[field]]));
+    try {
+      const portable = await api('/api/team/agent-file', {version: 1, name: active.name, agent});
+      const url = URL.createObjectURL(new Blob([JSON.stringify(portable, null, 2) + '\n'], {type: 'application/json'}));
+      const link = node('a');
+      link.href = url;
+      link.download = portable.name + '.glass-agent.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) { toast(error.message); }
+  });
+  $('team-schedule').addEventListener('click', () => openAgentSchedule(active, saved.revision));
   $('team-remove').addEventListener('click', () => {
+    const original = saved.agents.find(agent => agent.name === active.name);
     roster = roster.filter(agent => agent !== active);
-    for (const agent of roster) agent.peers = agent.peers.filter(name => name !== active.name);
+    if (original) {
+      otherAgents.push(original);
+      excludedAgents.add(original.name);
+    } else {
+      for (const agent of roster) agent.peers = agent.peers.filter(name => name !== active.name);
+    }
     active = roster[0];
     changed();
     renderRoster();
@@ -280,6 +356,7 @@
       else active[field] = value;
       if (field === 'backend') {
         active.model = null;
+        active.tool_transport = 'auto';
         modelPicker('team-model', active.backend);
         renderRoster();
       }
@@ -322,9 +399,12 @@
     otherAgents = saved.agents;
     roster = result.agents;
     reserveAgents = new Set();
+    excludedAgents = new Set();
     active = roster.find(agent => agent.name === result.workflow.lead);
     workflow.value = '';
     selectedWorkflow = '';
+    $('team-edit').open = true;
+    $('team-edit-title').textContent = 'Edit team';
     $('team-workflow-new').hidden = false;
     $('team-workflow-name').value = result.workflow.name;
     renderRoles(result.workflow.lead, result.workflow.reviewer);
@@ -420,18 +500,31 @@
       toast('Add instructions for ' + missing.name + '.');
       return;
     }
+    const inLibrary = workflow.value === library;
     const name = workflow.value || $('team-workflow-name').value.trim();
     if (!workflow.value && Object.hasOwn(saved.workflows, name)) {
       toast('Choose a unique name or select the existing workflow.');
       return;
     }
+    if (!inLibrary && !lead.value) {
+      lead.focus();
+      toast('Choose a lead agent for this team.');
+      return;
+    }
     pending = true;
     controls();
     try {
-      const result = await api('/api/team', {revision: saved.revision, agents: [...otherAgents, ...roster],
-        workflow: {name, lead: lead.value, reviewer: reviewer.value, reserve_agents: [...reserveAgents]}});
+      const result = await api('/api/team', {revision: saved.revision, agents: roster,
+        workflow: inLibrary ? null : {name, lead: lead.value, reviewer: reviewer.value,
+          reserve_agents: [...reserveAgents], excluded_agents: [...excludedAgents]}});
+      const preserved = active?.name;
       showTeam(result, name);
-      toast('Team saved.');
+      if (inLibrary && preserved) {
+        active = roster.find(agent => agent.name === preserved);
+        renderRoster();
+        renderAgent();
+      }
+      toast(inLibrary ? 'Agents saved.' : 'Team saved.');
       refresh();
     } catch (error) { toast(error.message); }
     finally { pending = false; controls(); }
@@ -448,7 +541,8 @@
     pending = true;
     controls();
     try {
-      const job = await api('/api/team/launch', {revision: saved.revision, workflow: workflow.value, goal});
+      const job = await reviewedRequest('/api/team/launch', {revision: saved.revision, workflow: workflow.value, goal});
+      if (!job) return;
       selected = job.id;
       focus = null;
       $('team-goal').value = '';

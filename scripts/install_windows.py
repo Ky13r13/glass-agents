@@ -15,8 +15,11 @@ def main():
     environment = Path(os.environ["LOCALAPPDATA"]) / "Glass" / "venv"
     scripts = environment / "Scripts"
     subprocess.run([sys.executable, "-m", "venv", str(environment)], check=True)
-    subprocess.run([str(scripts / "python.exe"), "-m", "pip", "install", ".[agents]"],
+    python = str(scripts / "python.exe")
+    subprocess.run([python, "-m", "pip", "install", ".[agents]"],
                    cwd=checkout, check=True)
+    subprocess.run([python, "-I", "-c", "from agentctl.dashboard_windows import install_shortcut; install_shortcut()"],
+                   cwd=environment, check=True)
 
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", access=winreg.KEY_READ | winreg.KEY_WRITE) as key:
         try:
@@ -30,7 +33,7 @@ def main():
 
     # Tell Explorer to refresh the environment inherited by newly opened terminals.
     ctypes.windll.user32.SendMessageTimeoutW(0xffff, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 1000, None)
-    print("Open a new terminal and run: agentctl dashboard")
+    print("Open Glass from the Windows Start menu.")
 
 
 if __name__ == "__main__":

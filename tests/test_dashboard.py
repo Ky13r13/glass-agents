@@ -17,7 +17,7 @@ from agentctl.adapters import connection_info, event_summary, process_connection
 from agentctl.cli import dispatch, parser
 from agentctl.common import Store, UserError, lock, state_dir, write_json
 from agentctl.dashboard import Dashboard, DashboardServer, TERMINAL
-from agentctl.dashboard_teams import team_state
+from agentctl.dashboard_teams import agent_file, team_state
 from agentctl.runner import execute_run, prepare_run
 from test_workflows import BaseWorkspace
 
@@ -230,6 +230,42 @@ class DashboardWorkspace(BaseWorkspace):
         self.assertEqual(record["lead"]["name"], "builder")
         self.assertIn("worker", team_state(self.root)["workflows"]["default"]["members"])
 
+    def test_removing_one_agent_from_a_team_keeps_it_available_elsewhere(self):
+        from agentctl.agent_config import prepare_feedback, validate_config
+        manager = self.manager()
+        manager.setup(agents=True)
+        original = team_state(self.root)
+        worker, reviewer, _ = original["agents"]
+        saved = manager.save_team({"revision": original["revision"], "agents": [worker, reviewer],
+                                   "workflow": {"name": "focused", "lead": "worker", "reviewer": "reviewer",
+                                                "excluded_agents": ["advisor"]}})
+        self.assertEqual(saved["workflows"]["focused"]["members"], ["worker", "reviewer"])
+        self.assertIn("advisor", saved["workflows"]["default"]["members"])
+        self.assertIn("advisor", [agent["name"] for agent in saved["agents"]])
+        record = prepare_feedback(self.root, self.cfg, "Inspect", "focused")
+        frozen = validate_config(json.loads((Path(record["folder"]) / "agents-config.json").read_bytes()))
+        self.assertEqual(list(frozen["agents"]), ["worker", "reviewer"])
+        self.assertEqual(frozen["agents"]["worker"]["peers"], [])
+
+    def test_portable_agent_saves_without_a_team_and_can_be_copied_to_another_project(self):
+        portable = agent_file({"version": 1, "name": "researcher", "agent": {
+            "backend": "claude-sdk", "instructions": "Summarize evidence.", "model": "fixture-model",
+            "write_scope": [], "skills": ["ponytail"]}})
+        with self.assertRaisesRegex(UserError, "Glass agent JSON"):
+            agent_file(dict(portable, agent=dict(portable["agent"], peers=["other-agent"])))
+        agent = dict(portable["agent"], name=portable["name"], peers=[])
+        manager = self.manager()
+        saved = manager.save_team({"revision": None, "agents": [agent], "workflow": None})
+        self.assertEqual(saved["workflows"], {})
+        destination = self.root / "other project"
+        destination.mkdir()
+        other = Dashboard(destination)
+        self.addCleanup(other.close)
+        copied = other.save_team({"revision": None, "agents": [agent],
+                                  "workflow": {"name": "research", "lead": agent["name"]}})
+        self.assertEqual(copied["agents"], saved["agents"])
+        self.assertEqual(copied["workflows"]["research"]["members"], ["researcher"])
+
     def test_prompt_drafts_and_saves_200_roles_without_touching_project_files(self):
         self.cfg["codex_bin"] = str(self.base / "fake-planner")
         planner = Path(self.cfg["codex_bin"])
@@ -273,6 +309,9 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
              "peers": [], "skills": []}]}
         with self.assertRaisesRegex(UserError, "scaffold draft needs a distinct, read-only reviewer"):
             normalize_draft(proposal, {"agents": {}, "tools": {}, "workflows": {}}, ["codex"], 5, "scaffold")
+        proposal["agents"][0]["instructions"] = "  "
+        with self.assertRaisesRegex(UserError, "empty instructions for lead"):
+            normalize_draft(proposal, {"agents": {}, "tools": {}, "workflows": {}}, ["codex"], 5, "build")
 
     def test_external_operation_lock_holds_queue_and_queued_tasks_can_cancel(self):
         manager = self.manager()
@@ -423,9 +462,20 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         self.assertEqual(request("/api/jobs",{**auth,"Origin":"https://evil.example"},{"goal":"Bad origin"})[0],403)
         status,html=request("/",{"Cookie":cookie})
         self.assertEqual(status,200);self.assertIn(server.token.encode(),html)
+        self.assertIn(b'data-view="docs"', html)
+        self.assertIn(b'id="docs-security"', html)
+        self.assertIn(b'id="docs-uninstall"', html)
         self.assertEqual(request("/app.js")[0],200)
         self.assertEqual(request("/style.css")[0],200)
-        status,data=request("/api/jobs",auth,{"goal":"HTTP task"})
+        spec = {"goal": "HTTP task"}
+        self.assertEqual(request("/api/jobs", auth, spec)[0], 400)
+        status, data = request("/api/access-review", auth, {"route": "/api/jobs", "spec": spec})
+        self.assertEqual(status, 200)
+        review = json.loads(data)
+        self.assertEqual(review["project"], str(self.root))
+        self.assertIn("cannot establish a project-only read boundary", review["roles"][0]["read"])
+        self.assertEqual(request("/api/jobs", auth, {"goal": "Different task", "review": review["token"]})[0], 400)
+        status,data=request("/api/jobs",auth,{**spec, "review":review["token"]})
         self.assertEqual(status,200)
         job=json.loads(data);self.assertEqual(self.wait_job(manager,job["id"])["status"],"completed")
 
@@ -477,7 +527,8 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         self.assertEqual(json.loads(result)["folder"], str(folder))
         self.assertEqual(request("POST", "/api/project/open", '{"folder":"relative"}')[0], 400)
         self.assertFalse((folder / ".agentctl").exists())
-        self.assertEqual(request("POST", "/api/project/open", body)[0], 200)
+        copied_path = json.dumps({"folder": f'"{folder}"'})
+        self.assertEqual(request("POST", "/api/project/open", copied_path)[0], 200)
         self.assertTrue((folder / ".agentctl" / "config.toml").is_file())
         self.assertEqual(guidance.read_text(encoding="utf-8"), "# Existing project guidance\n")
         self.assertEqual(server.dashboard.root, folder)

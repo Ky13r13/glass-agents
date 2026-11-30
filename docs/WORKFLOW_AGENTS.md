@@ -10,7 +10,7 @@ agentctl workflow run bugfix --goal "Fix CSV quoting; preserve existing output c
 agentctl workflow run bugfix --goal "Fix CSV quoting; preserve existing output columns"
 ```
 
-The first command lists the catalog. `--dry-run` prints the agent configuration as JSON and skips model execution. Omitting it executes the workflow. Each stage consumes its own model context.
+Listing, exporting, and previewing workflows work on a fresh folder without creating project state or contacting a model. A real run initializes the project as needed. Use `agentctl init` if you want to create and review the project scaffolding first. Each stage consumes its own model context.
 
 | Workflow | Sequence | Output |
 |---|---|---|
@@ -41,7 +41,6 @@ The testing workflow assumes the requested behavior already exists or its expect
 First place an authorized client brief and input files in a dedicated project. The brief should state the reporting period, units/currencies, expected schema, the metric definitions, handling of missing records, and acceptance criteria. For quotes, supply your own rates, time estimates and cost assumptions.
 
 ```bash
-agentctl init
 agentctl workflow run client-report \
   --goal "Analyze inputs/production.csv for the period in inputs/brief.md. Report scrap rate and late orders; reconcile totals and flag missing records." \
   --include inputs/brief.md

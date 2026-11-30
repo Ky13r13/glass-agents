@@ -1,0 +1,130 @@
+<section id="view-docs" class="view" aria-labelledby="docs-title" hidden>
+  <h1 class="page-title" id="docs-title">Documentation</h1>
+  <nav class="panel docs-topics" aria-label="Documentation topics">
+    <ul>
+      <li><a href="#docs-start">Install and open a project</a></li>
+      <li><a href="#docs-connect">Connect a runtime</a></li>
+      <li><a href="#docs-agents">Run and reuse agents</a></li>
+      <li><a href="#docs-automation">Schedule a task</a></li>
+      <li><a href="#docs-security">Verify access before running</a></li>
+      <li><a href="#docs-storage">Find files and logs</a></li>
+      <li><a href="#docs-uninstall">Uninstall Glass</a></li>
+      <li><a href="#docs-troubleshoot">Troubleshoot a run</a></li>
+    </ul>
+  </nav>
+
+  <section class="panel docs-section" id="docs-start">
+    <h2>Install and open a project</h2>
+    <div class="docs-platforms">
+      <div>
+        <h3>Windows</h3>
+        <ol>
+          <li>Extract the Glass ZIP. Install Python Install Manager if needed.</li>
+          <li>Double-click <strong>Install Glass.cmd</strong>. Open <strong>Glass</strong> from the Start menu.</li>
+          <li>In the browser, click <strong>Browse folders</strong> or paste the full folder path, then click <strong>Open project</strong>.</li>
+        </ol>
+        <p>The installer creates a shared Glass virtual environment for your Windows account. Keep the Glass console open while using the dashboard.</p>
+      </div>
+      <div>
+        <h3>Linux</h3>
+        <ol>
+          <li>Install Python 3.11 or later and extract or clone Glass.</li>
+          <li>From the Glass source folder, run <code>bash install.sh --link</code>. Add <code>~/.local/bin</code> to your PATH if needed.</li>
+          <li>From your project folder, run <code>agentctl dashboard</code>. You can also run <code>agentctl -C /path/to/project dashboard</code>.</li>
+        </ol>
+        <p>The Linux installer uses your existing Python. The command can resolve a subfolder to a Glass project or Git root.</p>
+      </div>
+    </div>
+    <p>Glass initializes the open project automatically. <code>agentctl init</code> creates project files. Python dependency setup is separate. To try the UI without a model or account, run <code>agentctl dashboard --demo</code>.</p>
+  </section>
+
+  <section class="panel docs-section" id="docs-connect">
+    <h2>Connect a runtime</h2>
+    <ul>
+      <li><strong>Codex and OpenCode.</strong> Install and sign in to your CLI first. In <strong>Connections</strong>, set its executable path if Glass cannot find it. <strong>Check CLI</strong> checks the executable and version.</li>
+      <li><strong>Claude Agent SDK.</strong> Sign in to Claude Code under the account running Glass. The Windows installer includes the SDK. On Linux, run <code>python3 -m pip install ".[agents]"</code> from the Glass source folder in a virtual environment, then launch Glass using that environment.</li>
+      <li><strong>Ollama.</strong> Start the local server and install a model. Use <code>agentctl models status</code> to check it. In model selectors, <strong>Load models</strong> queries the selected runtime.</li>
+    </ul>
+    <p>Hosted runtimes receive the context you submit. Use test data for the first run and check which account or endpoint the runtime actually uses.</p>
+  </section>
+
+  <section class="panel docs-section" id="docs-agents">
+    <h2>Run and reuse agents</h2>
+    <dl class="docs-workflows">
+      <dt>Run one task</dt>
+      <dd>Choose <strong>New agent</strong> and describe the task. <strong>Review access</strong> shows the project, runtime, context destination, configured rights, and assigned tools before launch. To run a named library agent directly from a terminal, use <code>agentctl agents ask NAME "Your task"</code> from the project.</dd>
+      <dt>Build or reuse a team</dt>
+      <dd>In <strong>Teams</strong>, choose a saved team, enter a task, and click <strong>Launch team</strong>. To create one, use <strong>Draft a new team</strong> or <strong>Edit team</strong>. Review the lead, reviewer, instructions, skills, and access before saving. Pick <strong>Start a new project</strong> when the run should create a project in the open folder. <strong>Remove from team</strong> keeps the agent in the project library.</dd>
+      <dt>Move an agent to another project</dt>
+      <dd>In <strong>Teams → Agent library</strong>, select the agent and click <strong>Export agent</strong>. Open the destination project, click <strong>Import agent</strong>, review its instructions and write scope, and save it. Configure peers and project tools in the destination. The export carries the definition, while run history stays in the original project.</dd>
+      <dt>Monitor, check, or continue</dt>
+      <dd>Select a run in <strong>Agents</strong> to see its communication map and evidence. Use <strong>Activity</strong> for events, <strong>Results</strong> for output and checks, and <strong>Details</strong> for the runtime and launch information. Use <strong>Stop</strong> to cancel a dashboard-owned run, or select an agent in a live managed run to send it a message. Use <strong>History</strong> to find finished runs. A follow-up starts a fresh run with the previous task and reported result.</dd>
+    </dl>
+    <p>For terminal workflows, <code>agentctl workflow list</code> lists the built-in templates. Use <code>agentctl agents validate</code> to check managed definitions without launching an agent. <code>agentctl --help</code> lists the available commands.</p>
+  </section>
+
+  <section class="panel docs-section" id="docs-automation">
+    <h2>Schedule a task</h2>
+    <ol>
+      <li>In <strong>Teams → Agent library</strong>, select a saved agent and click <strong>Schedule task</strong>.</li>
+      <li>Enter the task and daily local time. Review its permissions and click <strong>Save schedule</strong>.</li>
+      <li>Click <strong>Run now</strong>, open the result, and confirm the expected files and output. Use <strong>Pause</strong> or <strong>Resume</strong> for future starts.</li>
+    </ol>
+    <p>Windows uses Task Scheduler under your signed-in account. Linux requires an active systemd user session. The dashboard can be closed. Each start creates a fresh run, so keep any record of already processed inputs in the project. Review and save again if Glass reports that agent definitions changed.</p>
+    <p>Use <strong>Teams → Schedules</strong> to see the project's next runs and latest results. <strong>Pause all</strong> stops future starts and lets running tasks finish.</p>
+  </section>
+
+  <section class="panel docs-section" id="docs-security">
+    <h2>Verify access before running</h2>
+    <p>To enforce a read boundary, use a VM or separate non-admin OS account with access only to the files the agent needs. A Python virtual environment isolates dependencies.</p>
+    <ol>
+      <li><strong>Check the actual folder.</strong> Confirm the resolved project state path in <strong>Connections → Storage</strong>. Start with a test folder containing only files you intend to share. Keep secrets outside it.</li>
+      <li><strong>Confirm the runtime and tools.</strong> Check the executable path in <strong>Connections</strong>. For a saved agent, check its write scope, peers, and assigned project tools in <strong>Teams</strong>. Review MCP servers in the project definitions and approve only commands and servers you trust.</li>
+      <li><strong>Test the OS account.</strong> Using that account in File Explorer or your Linux file manager, confirm it can open a harmless sample inside the project and is denied access to a harmless sample outside the intended boundary. Check the provider's own filesystem and network policy too.</li>
+      <li><strong>Review one harmless run before scheduling.</strong> Inspect its packet, launch details, activity, output, and files changed. Check the task with <strong>Run now</strong> before relying on it unattended. A clean run shows what happened in that test. It cannot establish that future reads are blocked.</li>
+    </ol>
+    <dl class="docs-workflows">
+      <dt>Direct Ollama</dt>
+      <dd>A standalone direct run gets a prepared text packet and has no file or command tools. Confirm the configured server and model before sending sensitive data.</dd>
+      <dt>Managed Claude</dt>
+      <dd>Glass's own file tools limit reads to project content and enforce configured write scopes. Assigned commands, MCP servers, and delegates can extend access.</dd>
+      <dt>Codex and OpenCode</dt>
+      <dd>Their own sandbox or permission settings determine where they can read, write, and connect. A read-only mode limits writing. Glass scans and write-scope audits do not establish a provider read boundary.</dd>
+    </dl>
+  </section>
+
+  <section class="panel docs-section" id="docs-storage">
+    <h2>Find files and logs</h2>
+    <p><strong>Connections → Storage</strong> shows paths for this dashboard. Logs can contain source excerpts, task text, raw provider output, and tool results.</p>
+    <dl class="docs-workflows">
+      <dt>Project on either OS</dt>
+      <dd><code>.agentctl/</code> contains project settings, agent definitions, and history. <code>.agentctl/runs/&lt;id&gt;/</code> can hold <code>PACKET.md</code>, <code>events.jsonl</code>, <code>stderr.log</code>, and <code>answer.md</code>. Setup can also create a root <code>AGENTS.md</code>.</dd>
+      <dt>Windows</dt>
+      <dd>Glass uses <code>%LOCALAPPDATA%\Glass\venv\</code>, a user PATH entry, and a Start menu shortcut. Settings, approvals, and schedule results live in <code>%APPDATA%\glass\</code> by default. Windows maintains task registration and history.</dd>
+      <dt>Linux</dt>
+      <dd>The default launcher is <code>~/.local/bin/agentctl</code>. Settings, approvals, and schedule results default to <code>~/.config/glass/</code>. Systemd units go under <code>~/.config/systemd/user/</code> by default, with service diagnostics in the user journal.</dd>
+    </dl>
+    <p><code>GLASS_CONFIG_HOME</code> overrides the settings location on either OS. Linux also honors <code>XDG_CONFIG_HOME</code>. Provider CLIs can keep their own credentials, logs, and models.</p>
+    <p>Use <strong>History → Manage logs</strong> to see artifact size, open the run folder, delete selected finished runs, or set a retention period. Cleanup runs before dashboard or scheduled tasks start. It preserves project files, handoffs, and provider logs.</p>
+  </section>
+
+  <section class="panel docs-section" id="docs-uninstall">
+    <h2>Uninstall Glass</h2>
+    <ol>
+      <li>Wait for active runs, checks, and drafts to finish.</li>
+      <li>In an installer-managed copy, open <strong>Connections → Storage → Uninstall Glass</strong> and confirm.</li>
+      <li>Check the terminal for the result. Glass unregisters its schedules. Linux removes the launcher. Windows removes the Glass virtual environment, shortcut, and user PATH entry.</li>
+    </ol>
+    <p>Uninstall keeps projects, logs, Glass settings, and provider sign-ins. For pip installs, run <code>python -m pip uninstall agentctl-workspace</code> in the environment where you installed it. If you run directly from a source folder, closing the dashboard stops it.</p>
+  </section>
+
+  <section class="panel docs-section" id="docs-troubleshoot">
+    <h2>Troubleshoot a run</h2>
+    <ul>
+      <li><strong>Browser did not open.</strong> Open the newest single-use link printed in the console. Use a fresh link for another browser.</li>
+      <li><strong>Runtime is missing or the catalog is empty.</strong> Check the executable in <strong>Connections</strong>, confirm the runtime works outside Glass, then reopen Glass and load the models again.</li>
+      <li><strong>Draft or task failed.</strong> Read the error in <strong>Activity</strong> or the draft panel. Look at <code>stderr.log</code> and the reported result before retrying. Provider completion does not verify correctness.</li>
+      <li><strong>Scheduled task did not run.</strong> Open <strong>Schedule task</strong> and check its last result. Verify the Windows sign-in or Linux user session, provider credentials, reviewed agent definition, and project lock status.</li>
+    </ul>
+  </section>
+</section>

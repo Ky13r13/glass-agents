@@ -66,7 +66,9 @@ Before delegating, the lead decides whether to handle the work itself, assign on
 
 With `call_agent`, supply a `decision` with `choice` (`keep`, `delegate`, or `split`), `route` (`auto` or `review`), and a short `reason`. Only an automatic delegate or split dispatches a peer, and each dispatch covers one slice. Use null for `agent` and `task` when keeping the work or when there is no proposed assignment. A held decision returns `dispatched: false` to the lead and goes into the run's event stream. The original `agent` and `task` form still makes a direct call.
 
-To let a lead bring in extra specialists mid-run, select them under **Teams → Workflow → On-demand specialists** or add `"reserve_agents": ["test-specialist", "docs-specialist"]` to a single or feedback workflow in `agents.json`. Choose existing agent names. The lead can see and call them when another independent slice needs help. Each invocation counts against the same agent, tool, time, and cost limits. The team lead owns integration, and writers on the same checkout run exclusively.
+To let a lead bring in extra specialists mid-run, select them under **Teams → Edit team → On-demand specialists** or add `"reserve_agents": ["test-specialist", "docs-specialist"]` to a single or feedback workflow in `agents.json`. Choose existing agent names. The lead can see and call them when another independent slice needs help. Each invocation counts against the same agent, tool, time, and cost limits. The team lead owns integration, and writers on the same checkout run exclusively.
+
+**Remove from team** records the agent in that workflow's `excluded_agents` list and removes any assignment to it in the workflow. Glass filters peer links to excluded agents when preparing the run. Other workflows can still use their saved definitions.
 
 Claude SDK agents use the tools above through an in-process MCP server.
 

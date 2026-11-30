@@ -65,7 +65,7 @@ def build_packet(root, cfg, goal, run_dir, backend="codex", includes=(), carry="
         raise UserError("Use a context budget of at least 600 estimated tokens.")
     if local and budget + cfg["local_num_predict"] + 512 > cfg["local_num_ctx"]:
         raise UserError("Requested local packet budget leaves too little room for output and formatting.")
-    guides = guidance_sources(root)
+    guides = guidance_sources(root, project_only=local)
     auto_tokens = 0 if local else sum(g["estimated_tokens"] for g in guides)
     body = (f"# Task\n\n{redact(goal)}\n\n"
             f"Project root: {root}\nCommit: {scan['git']['commit'] or 'none'}\n"

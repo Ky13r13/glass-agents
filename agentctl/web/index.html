@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="/style.css">
   <script defer src="/portraits.js"></script>
   <script defer src="/app.js"></script>
+  <script defer src="/management.js"></script>
+  <script defer src="/schedules.js"></script>
   <script defer src="/teams.js"></script>
 </head>
 <body>
@@ -20,10 +22,11 @@
   <a class="brand" href="/" aria-label="Glass home"><span class="brand-mark" id="glass-mascot" aria-hidden="true"></span>Glass</a>
   <button class="project-switch" id="project-info" title="Inspect workspace"><span id="project-name">Loading…</span></button>
   <nav class="nav" aria-label="Main navigation">
-    <button class="nav-button active" data-view="agents">Agents <span class="nav-count" id="agent-count">0</span></button>
+    <button class="nav-button active" data-view="agents" aria-current="page">Agents <span class="nav-count" id="agent-count">0</span></button>
     <button class="nav-button" data-view="teams">Teams</button>
     <button class="nav-button" data-view="connections">Connections</button>
     <button class="nav-button" data-view="history">History</button>
+    <button class="nav-button" data-view="docs">Docs</button>
   </nav>
   <div class="topbar-right">
     <span class="live-counts" id="live-counts">—</span>
@@ -91,9 +94,10 @@
     </div>
   </section>
   <section id="view-teams" class="view" hidden>
-    <h1 class="page-title">Team Builder</h1>
+    <h1 class="page-title">Teams</h1>
+    <button type="button" class="button secondary" id="schedule-overview" hidden>Schedules</button>
     <p id="team-status" role="status" class="muted"></p>
-    <button type="button" class="button secondary" id="team-reload" hidden>Reload saved team</button>
+    <button type="button" class="button secondary" id="team-reload" hidden>Reload</button>
     <section id="team-progress" class="draft-progress" aria-label="Team draft progress" hidden>
       <div class="draft-progress-head"><strong id="team-progress-stage" role="status"></strong><span id="team-progress-time"></span></div>
       <progress id="team-progress-bar" aria-label="Team draft in progress"></progress>
@@ -108,79 +112,93 @@
     </section>
     <form id="team-form" hidden>
       <section class="team-brief" aria-label="Task prompt">
-        <label class="field" for="team-goal">What do you want to build?</label>
-        <textarea id="team-goal" rows="4" maxlength="12000" placeholder="Describe the first working version, your preferred stack, and how you’ll know it’s ready."></textarea>
-        <div class="team-brief-options">
-          <label class="field">Task type<select id="team-draft-mode"><option value="scaffold">Start a new project</option><option value="build">Change an existing project</option><option value="read-only">Read-only analysis</option></select></label>
-          <label class="field">Draft with<select id="team-draft-provider"><option value="codex">Codex</option><option value="claude-sdk">Claude Code</option><option value="local">Ollama</option></select></label>
-          <div class="field"><label for="team-draft-model">Draft model</label><select id="team-draft-model"><option value="">Runtime default</option></select><button id="team-draft-model-load" class="button small secondary" type="button">Load models</button><small id="team-draft-model-status" role="status"></small></div>
-          <fieldset id="team-draft-backends">
-            <legend>Runtimes the team can use</legend>
-            <label><input type="checkbox" value="codex" checked> Codex</label>
-            <label><input type="checkbox" value="claude-sdk"> Claude</label>
-            <label><input type="checkbox" value="local"> Ollama</label>
-          </fieldset>
-          <button type="button" class="button primary" id="team-draft">Draft team</button>
+        <div class="form-grid">
+          <label class="field">Team<select id="team-workflow"></select></label>
+          <label class="field" id="team-workflow-new">New team name<input id="team-workflow-name" value="team" maxlength="40"></label>
         </div>
-        <p class="muted">The planner receives the task, matching skill descriptions and resource names, and configured project tool descriptions. Project work starts when you launch the team.</p>
-        <p class="muted" id="team-draft-summary" role="status" hidden></p>
-      </section>
-      <div class="team-layout">
-        <section aria-label="Agent roster">
-          <div class="team-heading"><h2>Agents</h2><span id="team-count" class="muted"></span></div>
-          <div id="team-roster" class="team-roster"></div>
-          <div class="team-actions">
-            <label>Count <input id="team-count-add" type="number" value="1" min="1"></label>
-            <button type="button" class="button secondary" id="team-add">Add agents</button>
-            <button type="button" class="button secondary" id="team-copy" disabled>Duplicate selected</button>
-          </div>
-        </section>
-        <section aria-label="Agent settings">
-          <h2>Agent settings</h2>
-          <p id="team-no-agent" class="muted">Add or select an agent to configure it.</p>
-          <div id="team-editor" hidden>
-            <div class="form-grid">
-              <label class="field">Name<input id="team-agent-name" maxlength="40"></label>
-              <label class="field">Runtime<select id="team-backend"><option value="claude-sdk">Claude</option><option value="codex">Codex</option><option value="local">Ollama</option><option value="opencode">OpenCode</option><option value="codex-local">Codex + Ollama</option></select></label>
+        <div id="team-task">
+          <label class="field" for="team-goal">Task</label>
+          <textarea id="team-goal" rows="3" maxlength="12000" placeholder="Describe what you want the team to do."></textarea>
+          <button type="button" class="button primary" id="team-run" disabled>Launch team</button>
+          <details class="role-resources" id="team-draft-options">
+            <summary>Draft a new team</summary>
+            <div class="team-brief-options">
+              <label class="field">Task type<select id="team-draft-mode"><option value="scaffold">Start a new project</option><option value="build">Change an existing project</option><option value="read-only">Read-only analysis</option></select></label>
+              <label class="field">Draft with<select id="team-draft-provider"><option value="codex">Codex</option><option value="claude-sdk">Claude Code</option><option value="local">Ollama</option></select></label>
+              <div class="field"><label for="team-draft-model">Draft model</label><select id="team-draft-model"><option value="">Runtime default</option></select><button id="team-draft-model-load" class="button small secondary" type="button">Load models</button><small id="team-draft-model-status" role="status"></small></div>
+              <fieldset id="team-draft-backends">
+                <legend>Runtimes the team can use</legend>
+                <label><input type="checkbox" value="codex" checked> Codex</label>
+                <label><input type="checkbox" value="claude-sdk"> Claude</label>
+                <label><input type="checkbox" value="local"> Ollama</label>
+              </fieldset>
+              <button type="button" class="button secondary" id="team-draft">Draft team</button>
             </div>
-            <label class="field">Instructions<textarea id="team-instructions" maxlength="12000" rows="4"></textarea></label>
-            <details class="role-resources"><summary>Skills <span id="team-skills-count"></span></summary>
-              <label class="field">Find a skill<input type="search" id="team-skill-search" placeholder="Name or description"></label>
-              <div id="team-skills" class="team-peers"></div>
-            </details>
-            <div class="form-grid">
-              <div class="field"><label for="team-model">Model</label><select id="team-model"><option value="">Runtime default</option></select><button id="team-model-load" class="button small secondary" type="button">Load models</button><small id="team-model-status" role="status"></small></div>
-              <label class="field">Write access<input id="team-scope" placeholder="Blank for read-only, ** for whole project"></label>
-            </div>
-            <details class="role-resources"><summary>Project tools <span id="team-tools-count"></span></summary><div id="team-tools" class="team-peers"></div></details>
-            <h3>Can contact</h3>
-            <p class="muted">Select who this agent can message or delegate to. Set the reverse connection separately.</p>
-            <div id="team-peers" class="team-peers"></div>
-            <button type="button" class="button danger small" id="team-remove">Remove agent</button>
-          </div>
-        </section>
-      </div>
-      <section class="team-workflow" aria-label="Workflow">
-        <h2>Workflow</h2>
-        <div class="team-roles">
-          <label class="field">Saved workflow<select id="team-workflow"></select></label>
-          <label class="field" id="team-workflow-new">New workflow name<input id="team-workflow-name" value="team" maxlength="40"></label>
-          <label class="field">Lead agent<select id="team-lead"></select></label>
-          <label class="field">Reviewer <span class="optional">optional</span><select id="team-reviewer"></select></label>
+          </details>
+          <p class="muted" id="team-draft-summary" role="status" hidden></p>
         </div>
-        <p class="muted">The lead starts the task and can call its peers. A reviewer must be read-only.</p>
-        <details class="role-resources" id="team-reserve-options" hidden>
-          <summary>On-demand specialists</summary>
-          <p class="muted">Choose agents the lead can bring in when it splits up a larger task.</p>
-          <div id="team-reserves" class="team-peers"></div>
-        </details>
-        <button class="button secondary" id="team-save">Save team</button>
-        <button type="button" class="button primary" id="team-run" disabled>Launch team</button>
       </section>
+      <details class="team-workflow" id="team-edit">
+        <summary id="team-edit-title">Edit team</summary>
+        <div class="team-layout">
+          <section aria-label="Agent roster">
+            <div class="team-heading"><h2>Agents</h2><span id="team-count" class="muted"></span></div>
+            <div id="team-roster" class="team-roster"></div>
+            <div class="team-actions">
+              <button type="button" class="button secondary small" id="team-add">Add agent</button>
+              <button type="button" class="button secondary small" id="team-import">Import agent</button>
+              <input id="team-import-file" type="file" accept=".json,application/json" hidden>
+            </div>
+            <label class="field" id="team-existing-field" hidden>Add a saved agent<select id="team-existing"></select></label>
+          </section>
+          <section aria-label="Agent settings">
+            <h2>Agent settings</h2>
+            <p id="team-no-agent" class="muted">Add or select an agent to configure it.</p>
+            <div id="team-editor" hidden>
+              <div class="form-grid">
+                <label class="field">Name<input id="team-agent-name" maxlength="40"></label>
+                <label class="field">Runtime<select id="team-backend"><option value="claude-sdk">Claude</option><option value="codex">Codex</option><option value="local">Ollama</option><option value="opencode">OpenCode</option><option value="codex-local">Codex + Ollama</option></select></label>
+              </div>
+              <label class="field">Instructions<textarea id="team-instructions" maxlength="12000" rows="4"></textarea></label>
+              <details class="role-resources"><summary>Skills <span id="team-skills-count"></span></summary>
+                <label class="field">Find a skill<input type="search" id="team-skill-search" placeholder="Name or description"></label>
+                <div id="team-skills" class="team-peers"></div>
+              </details>
+              <div class="form-grid">
+                <div class="field"><label for="team-model">Model</label><select id="team-model"><option value="">Runtime default</option></select><button id="team-model-load" class="button small secondary" type="button">Load models</button><small id="team-model-status" role="status"></small></div>
+                <label class="field">Write access<input id="team-scope" placeholder="Blank for read-only, ** for whole project"></label>
+              </div>
+              <details class="role-resources"><summary>Project tools <span id="team-tools-count"></span></summary><div id="team-tools" class="team-peers"></div></details>
+              <details class="role-resources"><summary>Can contact</summary><div id="team-peers" class="team-peers"></div></details>
+              <div class="team-actions">
+                <button type="button" class="button secondary small" id="team-copy" disabled>Duplicate</button>
+                <button type="button" class="button secondary small" id="team-export">Export agent</button>
+                <button type="button" class="button secondary small" id="team-schedule" hidden>Schedule task</button>
+                <button type="button" class="button danger small" id="team-remove">Remove from team</button>
+              </div>
+            </div>
+          </section>
+        </div>
+        <section id="team-roles" aria-label="Team roles">
+          <div class="team-roles">
+            <label class="field">Lead agent<select id="team-lead"></select></label>
+            <label class="field">Reviewer <span class="optional">optional</span><select id="team-reviewer"></select></label>
+          </div>
+          <details class="role-resources" id="team-reserve-options" hidden>
+            <summary>On-demand specialists</summary>
+            <div id="team-reserves" class="team-peers"></div>
+          </details>
+        </section>
+        <button class="button primary" id="team-save">Save team</button>
+      </details>
     </form>
   </section>
   <section id="view-connections" class="view" hidden><h1 class="page-title">Connections</h1><div id="connections-content"></div></section>
-  <section id="view-history" class="view" hidden><h1 class="page-title">History</h1><div id="history-content" class="panel"></div></section>
+  <section id="view-history" class="view" hidden><h1 class="page-title">History</h1>
+    <button type="button" class="button secondary" id="retention-open">Manage logs</button>
+    <div id="history-content" class="panel"></div>
+  </section>
+  <!-- GLASS_DOCS -->
 </main>
 <dialog id="launch-dialog">
   <form id="launch-form">
@@ -212,6 +230,56 @@
   </form>
 </dialog>
 <dialog id="artifact-dialog"><div class="modal-heading"><h2 id="artifact-title">Artifact</h2><button class="icon-button" data-close="artifact-dialog" aria-label="Close">×</button></div><pre id="artifact-text"></pre></dialog>
+<dialog id="schedule-dialog" aria-labelledby="schedule-title">
+  <form id="schedule-form">
+    <div class="modal-heading"><h2 id="schedule-title">Schedule task</h2><button type="button" class="icon-button" data-close="schedule-dialog" aria-label="Close">×</button></div>
+    <label class="field">Task<textarea id="schedule-goal" rows="3" maxlength="12000" required></textarea></label>
+    <label class="field">Run daily at <span class="optional">local time</span><input type="time" id="schedule-time" required></label>
+    <p class="form-note" id="schedule-access"></p>
+    <p class="form-note">Runs with the dashboard closed while your user session is active and the computer is awake.</p>
+    <p id="schedule-state" role="status"></p>
+    <p id="schedule-result" class="form-note"></p>
+    <p id="schedule-error" class="error-text" role="alert" hidden></p>
+    <div class="modal-footer">
+      <button type="button" class="button secondary" id="schedule-result-open" hidden>Open last run</button>
+      <button type="button" class="button secondary" id="schedule-pause" hidden>Pause</button>
+      <button type="button" class="button secondary" id="schedule-run" hidden>Run now</button>
+      <button class="button primary" id="schedule-save">Save schedule</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="access-review-dialog" aria-labelledby="access-review-title">
+  <form method="dialog">
+    <div class="modal-heading"><h2 id="access-review-title">Review access</h2></div>
+    <div id="access-review-content"></div>
+    <div class="modal-footer"><button class="button secondary" value="cancel">Cancel</button>
+      <button class="button primary" value="approve" id="access-review-approve">Approve access</button></div>
+  </form>
+</dialog>
+<dialog id="schedules-dialog" aria-labelledby="schedules-title">
+  <div class="modal-heading"><h2 id="schedules-title">Project schedules</h2>
+    <button type="button" class="icon-button" data-close="schedules-dialog" aria-label="Close">×</button></div>
+  <div id="schedules-content" role="status"></div>
+  <div class="modal-footer">
+    <button type="button" class="button secondary" id="schedules-refresh">Refresh</button>
+    <button type="button" class="button secondary" id="schedules-pause-all">Pause all</button>
+  </div>
+</dialog>
+<dialog id="retention-dialog" aria-labelledby="retention-title">
+  <div class="modal-heading"><h2 id="retention-title">Run logs and retention</h2>
+    <button type="button" class="icon-button" data-close="retention-dialog" aria-label="Close">×</button></div>
+  <p id="retention-storage" role="status"></p>
+  <button class="button secondary small" type="button" id="retention-folder">Open run folder</button>
+  <form id="retention-form">
+    <label class="field">Keep finished runs for <span class="optional">days</span>
+      <input id="retention-days" type="number" min="1" max="3650" placeholder="Keep all runs"></label>
+    <p class="form-note">Leave blank to keep all runs. A retention period removes expired finished runs before dashboard or scheduled runs start.</p>
+    <button class="button secondary small">Save retention</button>
+  </form>
+  <fieldset id="retention-runs"><legend>Recent finished runs</legend></fieldset>
+  <p id="retention-error" class="error-text" role="alert" hidden></p>
+  <div class="modal-footer"><button class="button danger" type="button" id="retention-delete" disabled>Delete selected runs</button></div>
+</dialog>
 <div id="toast" role="status" hidden></div>
 </body>
 </html>

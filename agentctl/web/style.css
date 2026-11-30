@@ -316,8 +316,8 @@ span.status.cancelled, span.status.interrupted, span.status.limit_reached { --c:
 .flow-map { width: 100%; min-height: 300px; max-height: 64vh; overflow: auto; display: grid; margin: 12px 0 8px; border-radius: var(--radius-sm);
   background:
     radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 13%, transparent) 1px, transparent 1.4px) 0 0 / 22px 22px,
-    radial-gradient(900px 400px at 20% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent),
-    radial-gradient(700px 380px at 90% 100%, color-mix(in srgb, var(--message) 8%, transparent), transparent),
+    radial-gradient(ellipse at 56% 43%, color-mix(in srgb, var(--bg) 76%, transparent), color-mix(in srgb, var(--bg) 94%, transparent)),
+    url("/flux.webp") 57% center / cover no-repeat,
     var(--well);
   border: 1px solid var(--well-line);
   box-shadow: inset 0 2px 10px rgba(19, 32, 54, .08), inset 0 1px 0 rgba(19, 32, 54, .05); }
@@ -452,6 +452,20 @@ pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); f
 .connection-card { padding: 20px; display: flex; flex-direction: column; gap: 6px; }
 .connection-card .info-row { grid-template-columns: 120px minmax(0, 1fr); }
 .connection-card .info-row strong { word-break: break-all; }
+
+#view-docs { max-width: 940px; margin-inline: auto; }
+.docs-topics, .docs-section { padding: 18px 22px; margin-bottom: 14px; }
+.docs-topics ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; list-style: none; padding: 0; margin: 0; }
+.docs-topics a { display: inline-block; color: var(--accent-ink); text-underline-offset: 3px; padding-block: 3px; }
+.docs-section { scroll-margin-top: calc(var(--docs-header-height, 72px) + 20px); overflow-wrap: anywhere; }
+.docs-section h2 { margin: 0 0 10px; font-size: 19px; }
+.docs-section h3 { margin: 0 0 5px; font-size: 15px; }
+.docs-section p, .docs-section ul, .docs-section ol, .docs-workflows { margin: 8px 0; }
+.docs-section li + li { margin-top: 6px; }
+.docs-section code { font-family: var(--mono); padding: 1px 4px; background: var(--well); border-radius: 4px; }
+.docs-platforms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.docs-workflows dt { font-weight: 650; }
+.docs-workflows dd { margin: 2px 0 12px; }
 .connection-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .connection-head h2 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
 .connection-buttons { display: flex; gap: 8px; margin: 6px 0 8px; }
@@ -498,6 +512,18 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); -webkit-backdrop-filter: blur(
 .modal-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
 .modal-heading h2 { margin: 0; font-size: 19px; letter-spacing: -.025em; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+#schedule-dialog .modal-footer { flex-wrap: wrap; }
+#schedule-result { white-space: pre-wrap; overflow-wrap: anywhere; }
+#schedule-overview, #retention-open { margin-bottom: 12px; }
+#access-review-content, #schedules-content, #retention-storage { overflow-wrap: anywhere; }
+.access-role { padding: 10px 0; border-top: 1px solid var(--well-line); }
+.access-role h3 { margin: 0 0 4px; font-size: 15px; }
+.access-role p { margin: 4px 0; }
+.access-task { white-space: pre-wrap; }
+#retention-form { margin: 14px 0; }
+#retention-runs { border: 1px solid var(--well-line); border-radius: var(--radius-sm); }
+.retention-list { max-height: 220px; overflow: auto; }
+.retention-row { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; overflow-wrap: anywhere; }
 #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 50; font-size: 13px; color: var(--text); padding: 12px 18px 12px 16px; border-radius: var(--radius-sm);
   background: linear-gradient(180deg, rgba(48, 52, 60, .92), rgba(26, 28, 33, .94)); border-left: 3px solid var(--blue-2) !important; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--glass-edge)); box-shadow: var(--shadow-lift), inset 0 1px 0 var(--sheen); animation: toast-in .45s var(--ease-liquid); }
@@ -514,13 +540,14 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); -webkit-backdrop-filter: blur(
 .team-layout > section { padding: 18px 20px; border-radius: var(--radius); background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
   border: 1px solid var(--glass-edge); box-shadow: var(--shadow), inset 0 1px 0 var(--sheen); min-width: 0; }
 #team-form h2 { margin: 0 0 14px; font-size: 17px; letter-spacing: -.02em; }
-#team-form h3 { margin: 14px 0 0; font-size: 14px; }
 #team-form .field { font-size: 13px; }
 #team-form .muted { margin-top: 5px; }
 .team-heading, .team-actions { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .team-heading { justify-content: space-between; }
 .team-actions { margin-top: 12px; align-items: center; }
-#team-count-add { width: 68px; display: inline-block; }
+#team-edit > summary { cursor: pointer; font-weight: 650; }
+#team-edit .team-layout, #team-roles, #team-existing-field { margin-top: 14px; }
+#team-run { margin-top: 8px; }
 .team-roster { max-height: 380px; overflow: auto; display: flex; flex-direction: column; gap: 4px; padding: 2px; }
 .team-agent { display: flex; gap: 8px; justify-content: space-between; align-items: center; width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-sm);
   background: transparent; text-align: left; cursor: pointer; transition: background .25s, border-color .25s, transform .3s var(--ease-liquid); }
@@ -534,7 +561,6 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); -webkit-backdrop-filter: blur(
 .team-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 0 14px; }
 .team-workflow .button { margin-top: 6px; }
 .team-brief textarea { width: 100%; resize: vertical; margin-top: 8px; font-size: 14.5px; }
-#team-form .team-brief > .field { font-size: 16px; font-weight: 680; color: var(--text); letter-spacing: -.02em; }
 .draft-progress { position: relative; margin: 0 0 16px; max-width: 760px; padding: 14px 18px; border-radius: var(--radius-sm); background: var(--glass-strong);
   border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--glass-line)); box-shadow: var(--shadow), inset 0 1px 0 var(--sheen); overflow: hidden; }
 .draft-progress::after { content: ""; position: absolute; inset: 0; pointer-events: none;
@@ -591,6 +617,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); -webkit-backdrop-filter: blur(
   .inspector-actions { flex-basis: 100%; }
   .tabs { display: flex; }
   .tab { flex: 1; padding-inline: 8px; }
+  .docs-topics ul, .docs-platforms { grid-template-columns: 1fr; gap: 8px; }
 }
 /* Older engines without backdrop-filter still get legible, solid surfaces. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

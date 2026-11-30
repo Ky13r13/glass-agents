@@ -102,7 +102,7 @@ class AgentRuntime:
         self.workflow_name, self.workflow, self.goal = workflow, spec or config["workflows"][workflow], goal
         self.lead = self.workflow.get("worker") or self.workflow.get("agent")
         self.reserve_agents = self.workflow.get("reserve_agents", [])
-        if self.reserve_agents:
+        if self.reserve_agents or self.workflow.get("excluded_agents"):
             self.config = dict(config, agents=workflow_agents(config["agents"], self.workflow))
         # A parent (for example a swarm controller) owns shared cancellation, runtime and cost limits.
         self.parent = parent

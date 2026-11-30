@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hmac
 import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -16,16 +17,20 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 from . import __version__
+from .access_review import review as describe_access, fingerprint
 from .adapters import connection_info, event_summary, process_connections, provider_argv
 from .common import (Store, UserError, executable_setting, load_config, lock, new_id, now, read_text, run_command,
-                     safe_terminal, save_user_settings, state_dir, user_config_path, write_json)
-from .dashboard_teams import read_team_config, save_team, team_state
+                     safe_terminal, save_user_settings, state_dir, user_config_dir, user_config_path, write_json)
+from .dashboard_teams import agent_file, read_team_config, save_team, team_state
 from .draft_session import DraftSession
-from .project import initialize, inventory, redact, report
+from .project import ensure_initialized, initialize, inventory, redact, report
 from .model_catalog import model_choices
 from .processes import native_argv, split_command
 from .runner import execute_run, prepare_run, verify
 from .run_access import validate_agent_access, write_scopes
+from . import retention
+from .scheduled_task import available as scheduling_available, schedule, schedule_overview
+from .uninstall import finish_uninstall, installation, remove_schedules
 from .team_draft import draft_team
 from .workflows import catalog, prepare_template, template_config
 
@@ -44,8 +49,10 @@ def bounded_text(value, field, limit=12000, empty=False):
 class Dashboard:
     def __init__(self, root, cfg=None, demo=False):
         self.root = Path(root).resolve()
+        ensure_initialized(self.root)
         self.cfg = cfg or load_config(self.root)
         self.demo = demo
+        self.install_path = None if demo else installation()
         self.guard = threading.RLock()
         self.draft_guard = threading.Lock()
         self.drafts = DraftSession(self.draft_team)
@@ -214,16 +221,34 @@ class Dashboard:
 
     def followup(self, ident, spec):
         with self.guard:
-            old = self.find(ident)
-            if old["status"] not in TERMINAL:
-                raise UserError("Wait for the current task to finish, or cancel it before sending a follow-up.")
-            return self.enqueue({"name": spec.get("name") or old["name"],
+            return self.enqueue(self.followup_spec(ident, spec))
+
+    def followup_spec(self, ident, spec):
+        old = self.find(ident)
+        if old["status"] not in TERMINAL:
+            raise UserError("Wait for the current task to finish, or cancel it before sending a follow-up.")
+        return {"name": spec.get("name") or old["name"],
                                  "goal": bounded_text(spec.get("goal"), "Follow-up"),
                                  "backend": spec.get("backend", old["backend"]),
                                  "permission": old["permission"], "model": spec.get("model", old["model"]),
                                  "includes": old["includes"], "write_scope": old.get("write_scope"), "parent": ident,
                                  "agent_workflow": old.get("agent_workflow"), "template": old.get("template"),
-                                 "template_backend": old.get("template_backend")})
+                                 "template_backend": old.get("template_backend")}
+
+    def access_review(self, route, body):
+        spec = body
+        if route == "/api/workflow":
+            spec = {"template": body.get("workflow"), "template_backend": body.get("backend", "codex"),
+                    "model": body.get("model"), "includes": body.get("includes", [])}
+        elif route == "/api/team/launch":
+            spec = {"backend": "claude-sdk", "agent_workflow": body.get("workflow")}
+        elif route == "/api/followup":
+            spec = self.followup_spec(body.get("id"), body)
+        elif route == "/api/schedule":
+            spec = {"backend": "claude-sdk", "agent": body.get("agent")}
+        elif route != "/api/jobs":
+            raise UserError("This action has no launch access review.")
+        return describe_access(self.root, self.config(), spec)
 
     def schedule(self):
         while not self.closed.is_set():
@@ -278,6 +303,11 @@ class Dashboard:
         operator_access = None
         try:
             cfg = self.config()
+            if job.get("reviewed_access") and job["reviewed_access"] != fingerprint(describe_access(self.root, cfg, job)):
+                raise UserError("Run access changed while the task was queued. Review access and launch again.")
+            if not self.demo:
+                with self.guard:
+                    self.forget_runs(retention.prune(self.root, keep=self.referenced_runs()))
             carry, dependencies, parent_run = "", [], None
             with self.guard:
                 if job.get("parent"):
@@ -302,7 +332,8 @@ class Dashboard:
                     raise UserError("Agent definitions changed after this team was queued. Launch it again from Teams.")
                 rec = prepare_feedback(self.root, cfg, job["goal"], job.get("agent_workflow") or "default",
                                        includes=job["includes"], carry=carry, extra="\n\n".join(dependencies),
-                                       parent=parent_run, model=job["model"])
+                                       parent=parent_run, model=job["model"],
+                                       expected_agent_digest=job.get("reviewed_agent_revision"))
             else:
                 rec = prepare_run(self.root, cfg, job["goal"], job["backend"], job["permission"],
                                   includes=job["includes"], model=job["model"], carry=carry,
@@ -375,7 +406,11 @@ class Dashboard:
             jobs = copy.deepcopy(self.jobs)
             settings = dict(self.settings)
             verifying = self.verifying
-        records = {r["id"]: r for r in Store(self.root).list(200, summary=True)}
+        store = Store(self.root)
+        records = {r["id"]: r for r in store.list(200, summary=True)}
+        if any(job.get("run_id") and job["status"] in TERMINAL and job["run_id"] not in records for job in jobs):
+            existing = store.ids()
+            jobs = [job for job in jobs if not job.get("run_id") or job["status"] not in TERMINAL or job["run_id"] in existing]
         linked = {j.get("run_id") for j in jobs}
         for rec in reversed(list(records.values())):
             if rec["id"] not in linked and rec.get("agent_workflow") and rec["status"] != "prepared":
@@ -408,12 +443,41 @@ class Dashboard:
         except (UserError, ValueError, OSError) as exc:
             managed["message"] = str(exc)
         return {"version": __version__, "root": str(self.root), "project": self.root.name, "demo": self.demo, "managed": managed,
+                "scheduling": not self.demo and scheduling_available(),
+                "storage": {"project": str(state_dir(self.root)), "profile": str(user_config_dir()),
+                            "install": str(self.install_path) if self.install_path else None},
                 "jobs": list(reversed(jobs)), "history": history, "settings": settings, "verifying": verifying,
                 "backends": [{"id": b, "binary": settings[b + "_bin"], "resolved": shutil.which(settings[b + "_bin"]),
                               "connection": connection_info(self.root, b, cfg=self.config())} for b in ("codex", "opencode")],
                 "workflows": catalog(), "max_workers": self.cfg["max_workers"],
                 "socket_observation": ("Linux process-tree TCP sample; proxies may hide the upstream destination."
                                        if sys.platform.startswith("linux") else "Process socket sampling is available on Linux.")}
+
+    def referenced_runs(self):
+        return retention.referenced_runs(self.jobs)
+
+    def forget_runs(self, deleted):
+        if deleted:
+            removed = set(deleted)
+            self.jobs = [job for job in self.jobs if job.get("run_id") not in removed]
+            self.persist()
+
+    def manage_retention(self, body):
+        if self.demo:
+            raise UserError("Open a project dashboard to manage retention.")
+        action = body.get("action")
+        if action == "policy":
+            return {"days": retention.save_policy(self.root, body.get("days"))}
+        if action == "open":
+            return retention.open_folder(self.root)
+        if action != "delete" or body.get("confirm") is not True:
+            raise UserError("Confirm the selected run deletion.")
+        if not isinstance(body.get("ids"), list):
+            raise UserError("Select finished runs to delete.")
+        with self.guard, lock(state_dir(self.root) / "operation.lock"):
+            deleted = retention.prune(self.root, ids=body["ids"], keep=self.referenced_runs())
+            self.forget_runs(deleted)
+        return {"deleted": deleted}
 
     def setup(self, agents=False):
         """Initialize the selected workspace from the dashboard setup flow."""
@@ -433,6 +497,11 @@ class Dashboard:
                 raise UserError("Wait for the task queue to become idle before saving agent definitions.")
             with lock(state_dir(self.root) / "operation.lock"):
                 return save_team(self.root, body)
+
+    def schedule_agent(self, agent, action="status", body=None):
+        if self.demo:
+            raise UserError("Open a project dashboard to schedule an agent.")
+        return schedule(self.root, agent, action, body)
 
     def trust_team(self, body):
         if self.demo:
@@ -513,7 +582,11 @@ class Dashboard:
             scopes = write_scopes(update.get("scope"))
             permission = "workspace-write" if scopes else "read-only"
             if status == "queued":
+                if job.get("reviewed_access") and job["reviewed_access"] != fingerprint(describe_access(self.root, self.config(), job)):
+                    raise UserError("Run access changed. Review it and launch a fresh task.")
                 job.update(permission=permission, write_scope=scopes)
+                if job.get("reviewed_access"):
+                    job["reviewed_access"] = fingerprint(describe_access(self.root, self.config(), job))
                 self.persist()
                 self.wake.set()
                 return {"message": "Write access updated for the queued task."}
@@ -688,6 +761,8 @@ class DashboardServer(ThreadingHTTPServer):
         self.project_guard = threading.Lock()
         self.folder_dialog = threading.Lock()
         self.closing = False
+        self.uninstall_path = None
+        self.review_key = secrets.token_bytes(32)
         self.token = secrets.token_urlsafe(32)
         self.sessions = set()
         self.session_guard = threading.Lock()
@@ -702,11 +777,14 @@ class DashboardServer(ThreadingHTTPServer):
         with self.project_guard:
             if self.closing or self.dashboard is not None:
                 raise UserError("This dashboard already opened a project or is shutting down. Reload Glass.")
-            folder = Path(bounded_text(folder, "Project folder", 32767)).expanduser()
+            path = bounded_text(folder, "Project folder", 32767)
+            if path.startswith('"') and path.endswith('"'):
+                path = path[1:-1]
+            folder = Path(path).expanduser()
             if not folder.is_absolute() or not folder.is_dir():
                 raise UserError("Choose an existing project folder or enter its full path.")
             try:
-                dashboard = open_dashboard_project(folder.resolve())
+                dashboard = Dashboard(folder.resolve())
             except OSError as exc:
                 raise UserError(f"Could not open the project folder: {exc}") from exc
             dashboard.access_port = self.server_port
@@ -723,6 +801,28 @@ class DashboardServer(ThreadingHTTPServer):
             return {"folder": choose_folder()}
         finally:
             self.folder_dialog.release()
+
+    def launch_review(self, route, body):
+        plan = self.dashboard.access_review(route, body)
+        payload = [route, {k: v for k, v in body.items() if k != "review"}, plan]
+        encoded = json.dumps(payload, sort_keys=True).encode()
+        return dict(plan, token=hmac.digest(self.review_key, encoded, "sha256").hex())
+
+    def request_uninstall(self, confirmation):
+        dashboard = self.dashboard
+        if confirmation != "Uninstall Glass" or dashboard is None or dashboard.install_path is None:
+            raise UserError("Confirm uninstall from an installer-managed copy of Glass.")
+        with self.project_guard, dashboard.guard:
+            if self.closing or installation() != dashboard.install_path:
+                raise UserError("Glass is closing or its installation changed. Restart Glass to retry.")
+            draft = dashboard.drafts.status()
+            if (dashboard.active or dashboard.verifying or any(job["status"] == "queued" for job in dashboard.jobs)
+                    or (draft and draft["status"] in {"running", "cancelling"})):
+                raise UserError("Wait for dashboard runs, checks, and drafts to finish before uninstalling.")
+            remove_schedules()
+            self.closing = True
+            self.uninstall_path = dashboard.install_path
+        return {"ok": True}
 
     def launch_url(self):
         return f"http://127.0.0.1:{self.server_port}/?token={self.launch_token}"
@@ -802,7 +902,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(result)
             return
         names = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                 "/teams.js": ("teams.js", "text/javascript"), "/choose-project.js": ("choose-project.js", "text/javascript"),
+                 "/teams.js": ("teams.js", "text/javascript"), "/schedules.js": ("schedules.js", "text/javascript"),
+                 "/management.js": ("management.js", "text/javascript"),
+                 "/choose-project.js": ("choose-project.js", "text/javascript"),
                  "/portraits.js": ("portraits.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
                  "/flux.webp": ("flux.webp", "image/webp"), "/droplets.webp": ("droplets.webp", "image/webp")}
         signed_in = self.server.valid_session(self.headers.get("Cookie"))
@@ -829,6 +931,9 @@ class Handler(BaseHTTPRequestHandler):
             if name == "index.html" and self.server.dashboard is None:
                 name = "choose-project.html"
             content = files("agentctl").joinpath("web", name).read_bytes()
+            if name == "index.html":
+                docs = files("agentctl").joinpath("web", "docs.html").read_bytes()
+                content = content.replace(b"<!-- GLASS_DOCS -->", docs)
             if url.path == "/":
                 content = content.replace(b"__AGENTCTL_TOKEN__", self.server.token.encode())
             self.send(content, content_type=mime if mime.startswith("image/") else mime + "; charset=utf-8")
@@ -857,7 +962,24 @@ class Handler(BaseHTTPRequestHandler):
             if dashboard is None:
                 self.send({"error": "Choose a project folder first."}, 409)
                 return
+            if self.server.closing:
+                self.send({"error": "Glass is shutting down."}, 409)
+                return
+            if post and url.path == "/api/uninstall":
+                result = self.server.request_uninstall(body.get("confirm"))
+                try:
+                    self.send(result)
+                finally:
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             if post:
+                if url.path == "/api/access-review":
+                    spec = body.get("spec")
+                    if not isinstance(spec, dict):
+                        raise UserError("Supply the action details for review.")
+                    with dashboard.guard:
+                        self.send(self.server.launch_review(body.get("route"), spec))
+                    return
                 routes = {
                     "/api/jobs": lambda: dashboard.enqueue(body),
                     "/api/workflow": lambda: dashboard.launch_workflow(body),
@@ -866,6 +988,10 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/settings": lambda: dashboard.update_settings(body),
                     "/api/setup": lambda: dashboard.setup(bool(body.get("agents"))),
                     "/api/team": lambda: dashboard.save_team(body),
+                    "/api/team/agent-file": lambda: agent_file(body),
+                    "/api/schedule": lambda: dashboard.schedule_agent(body.get("agent"), body.get("action"), body),
+                    "/api/schedules/pause": lambda: schedule_overview(dashboard.root, pause_all=True),
+                    "/api/retention": lambda: dashboard.manage_retention(body),
                     "/api/team/draft": lambda: dashboard.drafts.start(body),
                     "/api/team/draft/cancel": lambda: dashboard.drafts.cancel(body.get("id")),
                     "/api/team/launch": lambda: dashboard.launch_team(body),
@@ -881,6 +1007,9 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/state": dashboard.state,
                     "/api/team": lambda: team_state(dashboard.root),
                     "/api/team/draft": dashboard.drafts.status,
+                    "/api/schedule": lambda: dashboard.schedule_agent(query.get("agent", [""])[0]),
+                    "/api/schedules": lambda: schedule_overview(dashboard.root),
+                    "/api/retention": lambda: retention.summary(dashboard.root),
                     "/api/run-access": lambda: dashboard.run_access(ident),
                     "/api/events": lambda: dashboard.events(ident, int(query.get("offset", ["0"])[0])),
                     "/api/artifact": lambda: {"text": dashboard.artifact(ident, query.get("name", [""])[0])},
@@ -889,7 +1018,30 @@ class Handler(BaseHTTPRequestHandler):
             if url.path not in routes:
                 self.send({"error": "Not found."}, 404)
                 return
-            self.send(routes[url.path]())
+            requires_review = post and (url.path in {"/api/jobs", "/api/workflow", "/api/team/launch", "/api/followup"}
+                                        or (url.path == "/api/schedule" and body.get("action") in {"save", "run", "resume"}))
+            if requires_review:
+                with dashboard.guard:
+                    plan = self.server.launch_review(url.path, body)
+                    expected = plan.pop("token")
+                    supplied = body.get("review")
+                    if not isinstance(supplied, str) or not secrets.compare_digest(supplied.encode(), expected.encode()):
+                        raise UserError("Review the current access before continuing.")
+                    if url.path == "/api/schedule":
+                        body["_reviewed_access"] = fingerprint(plan)
+                    result = routes[url.path]()
+                    if url.path != "/api/schedule":
+                        job = dashboard.find(result["id"])
+                        actual = fingerprint(describe_access(dashboard.root, dashboard.config(), job))
+                        if actual != fingerprint(plan):
+                            dashboard.cancel(job["id"])
+                            raise UserError("Run access changed during launch. Review the new access before retrying.")
+                        job["reviewed_access"] = actual
+                        job["reviewed_agent_revision"] = plan["revision"]
+                        dashboard.persist()
+            else:
+                result = routes[url.path]()
+            self.send(result)
         except (UserError, ValueError, TypeError, KeyError) as exc:
             self.send({"error": str(exc)}, 400)
         except Exception:
@@ -900,12 +1052,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.handle_request(True)
-
-
-def open_dashboard_project(root):
-    if not (state_dir(root) / "config.toml").is_file():
-        initialize(root)
-    return Dashboard(root)
 
 
 def serve_dashboard(root, port=8765, open_browser=True, demo=False):
@@ -924,7 +1070,7 @@ def serve_dashboard(root, port=8765, open_browser=True, demo=False):
         cfg = dict(load_config(root), codex_bin=sys.executable, opencode_bin=sys.executable, _demo_script=str(runtime))
         dashboard = Dashboard(root, cfg, demo=True)
     elif root is not None:
-        dashboard = open_dashboard_project(root)
+        dashboard = Dashboard(root)
     server = None
     try:
         server = DashboardServer(("127.0.0.1", port), dashboard, announce=lambda text: print(text, flush=True))
@@ -951,4 +1097,6 @@ def serve_dashboard(root, port=8765, open_browser=True, demo=False):
             dashboard.close()
         if temporary:
             temporary.cleanup()
+    if server and server.uninstall_path is not None:
+        finish_uninstall(server.uninstall_path)
     return 0

@@ -56,10 +56,17 @@ function elapsed(job) {
 }
 function clip(text, size) { text = String(text || ''); return text.length > size ? text.slice(0, size - 1) + '…' : text; }
 function setView(view) {
+  const openingDocs = view === 'docs' && currentView !== 'docs';
   currentView = view;
   renderSetupCard();
   for (const item of document.querySelectorAll('.view')) item.hidden = item.id !== 'view-' + view;
-  for (const item of document.querySelectorAll('[data-view]')) item.classList.toggle('active', item.dataset.view === view);
+  for (const item of document.querySelectorAll('[data-view]')) {
+    const active = item.dataset.view === view;
+    item.classList.toggle('active', active);
+    if (active) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+  if (openingDocs) window.scrollTo(0, 0);
   if (state) { renderConnections(true); renderHistory(); }
 }
 function renderSetupCard() {
@@ -655,7 +662,7 @@ function showText(title, text) {
 /* ---------- Connections & history ---------- */
 function renderConnections(force = false) {
   if (currentView !== 'connections') return;
-  const key = JSON.stringify([state.settings, state.backends, state.demo, state.managed]);
+  const key = JSON.stringify([state.settings, state.backends, state.demo, state.managed, state.storage]);
   if (!force && key === connectionsKey) return;
   connectionsKey = key;
   const root = $('connections-content'); root.replaceChildren();
@@ -697,10 +704,32 @@ function renderConnections(force = false) {
   infoRow(managed, 'Definitions', state.managed && state.managed.configured ? '.agentctl/agents.json' : 'Run agentctl agents init');
   infoRow(managed, 'Workflows', ((state.managed && state.managed.workflows) || []).join(', ') || 'None');
   grid.append(managed);
+  const storage = node('section', 'panel connection-card');
+  storage.append(node('h2', '', 'Storage'));
+  infoRow(storage, 'Project state and run logs', state.storage.project);
+  infoRow(storage, 'User settings and schedules', state.storage.profile);
+  infoRow(storage, 'Glass installation', state.storage.install || 'Managed outside this dashboard');
+  if (state.storage.install) {
+    const uninstall = button('Uninstall Glass', 'button danger small', async () => {
+      if (!window.confirm('Uninstall this copy of Glass and remove its scheduled tasks? Projects, logs, user settings, and provider sign-ins will be kept.')) return;
+      uninstall.disabled = true;
+      try {
+        await api('/api/uninstall', {confirm: 'Uninstall Glass'});
+        storage.replaceChildren(node('h2', '', 'Uninstall started'),
+          node('p', '', 'Glass is closing. Check the terminal for the uninstall result.'));
+      } catch (error) {
+        toast(error.message);
+        uninstall.disabled = false;
+      }
+    });
+    storage.append(uninstall);
+  }
+  grid.append(storage);
   root.append(grid, node('p', 'info-caption page-note', 'Log in with each CLI in your terminal first; agentctl reuses that authentication and never asks for API keys. Project: ' + state.root));
 }
 function renderHistory() {
   if (currentView !== 'history') return;
+  $('retention-open').disabled = state.demo;
   const root = $('history-content'); root.replaceChildren();
   const rows = [...state.jobs.filter(j => finishedStates.has(j.status)).map(j => ({...j, dashboard_id: j.id})), ...state.history];
   rows.sort((a, b) => b.created.localeCompare(a.created));
@@ -839,6 +868,10 @@ function openLaunch(job) {
   $('launch-dialog').showModal(); setTimeout(() => $('launch-goal').focus(), 20);
 }
 for (const item of document.querySelectorAll('[data-view]')) item.addEventListener('click', () => setView(item.dataset.view));
+const docsHeader = document.querySelector('.topbar');
+new ResizeObserver(() => {
+  $('view-docs').style.setProperty('--docs-header-height', docsHeader.offsetHeight + 'px');
+}).observe(docsHeader);
 for (const item of document.querySelectorAll('[data-filter]')) item.addEventListener('click', () => {
   filter = item.dataset.filter; for (const b of document.querySelectorAll('[data-filter]')) b.classList.toggle('active', b === item); renderList();
 });
@@ -896,7 +929,8 @@ $('launch-form').addEventListener('submit', async e => {
   if (spec.backend === 'claude-sdk' && !spec.workflow.startsWith('managed:')) spec.workflow = 'managed:default';
   if (spec.workflow.startsWith('managed:')) { spec.agent_workflow = spec.workflow.slice('managed:'.length); spec.workflow = ''; spec.backend = 'claude-sdk'; }
   try {
-    const result = await api(spec.workflow ? '/api/workflow' : '/api/jobs', spec);
+    const result = await reviewedRequest(spec.workflow ? '/api/workflow' : '/api/jobs', spec);
+    if (!result) return;
     selected = Array.isArray(result) ? result[0].id : result.id; focus = null;
     $('launch-dialog').close(); setView('agents'); await refresh(); toast(spec.workflow ? 'Workflow queued.' : 'Agent queued.');
   } catch (error) { toast(error.message); }
@@ -965,9 +999,11 @@ $('followup-form').addEventListener('submit', async e => {
       await api('/api/agent-message', {id: selected, to: $('message-recipient').value, message: $('followup-text').value});
       $('followup-text').value = ''; $('followup-send').disabled = false; toast('Message queued.'); return;
     }
-    const result = await api('/api/followup', {id: selected, goal: $('followup-text').value});
+    const result = await reviewedRequest('/api/followup', {id: selected, goal: $('followup-text').value});
+    if (!result) return;
     selected = result.id; focus = null; $('followup-text').value = ''; await refresh(); toast('Follow-up queued.');
-  } catch (error) { toast(error.message); $('followup-send').disabled = false; }
+  } catch (error) { toast(error.message); }
+  finally { $('followup-send').disabled = false; }
 });
 $('project-info').addEventListener('click', async () => {
   if (!state) return;

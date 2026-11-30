@@ -1,6 +1,16 @@
 # Agent dashboard
 
-**Teams** edits the project's existing agent definitions and single-lead or feedback workflows. Describe the task, pick **Draft with**, select the eligible team runtimes, and use **Draft team**. The drafting provider receives the task in an isolated working directory and leaves project files alone. **Start a new project** includes scaffolding instructions for the approved run. The planner can propose up to 200 agents within the project's total 250-agent limit. The selected saved workflow shows its lead, reviewer if present, and reachable peers. The lead can have any role name. Team members run as invoked by the lead, reviewer, or a permitted peer. Results list the roles invoked and those that received no call. Large rosters do not imply simultaneous execution.
+Select a saved team, enter a task, and click **Launch team**. Use **Draft a new team** to get a proposal or **Edit team** to build one yourself. Save the team once and launch it again with any task. **Remove from team** applies to the selected team when you save. The agent remains in the project library and available to other teams. If you remove the lead, choose a replacement before saving.
+
+Choose **Agent library** in the team selector to create and save agents on their own. Return to a team and use **Add a saved agent**, then assign the agent as lead, reviewer, an on-demand specialist, or a peer. Use **Export agent** and **Import agent** to reuse a definition in another project. The JSON file carries the agent's instructions, runtime, model, skills, and relative write scope. Configure project-specific peers, commands, and MCP access in the destination. Imported agents are editable before you save them.
+
+To continue a finished dashboard run, open it from **Runs** and send a follow-up. Glass passes the prior task and its reported result into a fresh run. Within a managed feedback run, the reviewer’s feedback carries into the next iteration. Agent definitions are reusable across runs. Provider sessions, mailboxes, and run history stay with their original runs.
+
+On Windows or Linux with a systemd user session, select a saved agent and choose **Schedule task** for a daily run. **Run now** tests the saved task, and **Pause** stops future starts. Open the last run from the same dialog. [Windows scheduling](WINDOWS_SETUP.md#4-schedule-a-daily-task) · [Linux scheduling](LINUX_SETUP.md#schedule-a-daily-dashboard-task)
+
+The launch and schedule dialogs show **Review access** before using the runtime. Glass checks that the reviewed configuration still applies. Providers may enforce additional settings Glass cannot inspect. Existing schedules require a one-time review and save to bind them to the new access check. Open **Teams → Schedules** for project-wide status and **Pause all**.
+
+**History → Manage logs** shows artifact size and opens the run folder. Select finished runs to delete or choose a retention period. Before a dashboard or scheduled run starts, Glass clears expired finished runs according to the saved policy. The policy lives in the Glass user profile, outside the project.
 
 **Draft team** uses the bundled DRAFT-SKILL guide, a task-matched shortlist from the skill catalog, example resource filenames, and names and descriptions of commands configured in the project's `.agentctl/agents.json`. Review **Skills**, **Project tools**, and **Can contact** for each role before saving. A delegate can load its assigned skill pages and call its assigned project commands on Claude, Codex, or Ollama. Command results appear in the run evidence.
 
@@ -22,7 +32,7 @@ Choose a run from the **Runs** list to open its communication map. On wide scree
 
 ## Communication map
 
-Each agent appears as a glass droplet with eyes. The field backdrop and four droplet materials are rendered from Vitreum’s magnetic visualizer shaders and bundled for offline use. An agent keeps its material as its status changes. Running agents breathe and blink, completed agents close their eyes, and failed agents look worried. Move the pointer over a droplet to draw it gently toward you. Select it with a click, Enter or Space to see its status, model, recorded task and incoming peer messages. **Show all activity** clears the selection.
+Each agent appears as an iridescent glass droplet with eyes. The communication map uses Vitreum's graphite Flux render behind the connections, with four thin-film droplet materials for agents. The dashboard ships these as WebP assets for offline use. An agent keeps its material as its status changes. Running agents breathe and blink, completed agents close their eyes, and failed agents look worried. Move the pointer over a droplet to draw it gently toward you. Select it with a click, Enter or Space to see its status, model, recorded task and incoming peer messages. **Show all activity** clears the selection.
 
 During a live managed feedback run, **Write message** opens the composer addressed to the selected agent. Press Send to queue the message. Scroll the map to reach additional agents in larger teams. The dashboard respects the system's reduced-motion preference.
 
@@ -51,7 +61,7 @@ Version 0.3 extends the existing agentctl project with a local browser GUI. The 
 
 ## Start
 
-Requires Python 3.11+ and Linux. Windows users should run these commands, agentctl and the agent CLIs inside WSL.
+Requires Python 3.11+. Native Windows users can follow the [Windows setup guide](WINDOWS_SETUP.md). On Linux and WSL, open the dashboard from the extracted project directory.
 
 From the extracted project directory:
 
@@ -60,7 +70,6 @@ From the extracted project directory:
 python3 -m agentctl dashboard --demo
 
 # Your actual project; stop the demo first with Ctrl+C.
-python3 -m agentctl -C /path/to/qte init
 python3 -m agentctl -C /path/to/qte dashboard
 ~~~
 

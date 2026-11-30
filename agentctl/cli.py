@@ -152,6 +152,14 @@ def dispatch(args):
         if not args.demo and (args.directory is not None or sys.platform != "win32"):
             root = project_root(args.directory or ".")
         return serve_dashboard(root, args.port, not args.no_browser, args.demo)
+    if args.command == "workflow":
+        if args.workflow_command == "list":
+            print_json(catalog())
+            return 0
+        if args.workflow_command == "export" or args.dry_run:
+            print_json(template_config(args.name, args.backend, args.output_dir, args.write_scope, args.model))
+            print("No models launched. Copy the agents and workflow into .agentctl/agents.json to customize them.", file=sys.stderr)
+            return 0
     directory = args.directory if args.directory is not None else "."
     root = project_root(args.path if args.command == "init" and args.path else directory)
     if args.command == "agents" and args.agents_command == "init":
@@ -183,9 +191,14 @@ def dispatch(args):
     if cmd == "doctor":
         print_json(doctor(cfg))
         return 0
-    if cmd == "workflow" and args.workflow_command == "list":
-        print_json(catalog())
-        return 0
+    if cmd == "workflow":
+        with lock(state_dir(root) / "operation.lock"):
+            record = prepare_template(root, cfg, args.name, args.goal, args.backend, args.output_dir, args.write_scope,
+                                      args.model, includes=args.include)
+            record = execute_run(root, cfg, record)
+        print_run(record)
+        print("Inspect the reviewer findings and draft artifacts before accepting or delivering this work.")
+        return 0 if run_succeeded(record) else 1
     if cmd == "models":
         action = args.model_command
         if action == "serve":
@@ -205,7 +218,8 @@ def dispatch(args):
             print(f"Saved: {out}")
             return 0 if result["basic_analysis_passed"] else 1
         return 0
-    require_init(root)
+    if not (cmd in {"start", "context"} and args.backend == "claude-sdk"):
+        require_init(root)
     store = Store(root)
     if cmd == "status":
         if args.id:
@@ -228,17 +242,6 @@ def dispatch(args):
                     print("No runs yet.")
         return 0
     with lock(state_dir(root) / "operation.lock"):
-        if cmd == "workflow":
-            if args.workflow_command == "export" or args.dry_run:
-                print_json(template_config(args.name, args.backend, args.output_dir, args.write_scope, args.model))
-                print("No models launched. Copy the agents and workflow into .agentctl/agents.json to customize them.", file=sys.stderr)
-                return 0
-            record = prepare_template(root, cfg, args.name, args.goal, args.backend, args.output_dir, args.write_scope,
-                                      args.model, includes=args.include)
-            record = execute_run(root, cfg, record)
-            print_run(record)
-            print("Inspect the reviewer findings and draft artifacts before accepting or delivering this work.")
-            return 0 if run_succeeded(record) else 1
         if cmd in {"start", "context", "resume"}:
             carry, extra, parent = "", "", None
             if cmd == "resume":

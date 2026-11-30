@@ -135,8 +135,8 @@ def validate_config(supplied):
         raise UserError(f"Define between 1 and {MAX_MANAGED_AGENTS} managed agents.")
     if not isinstance(tools, dict) or len(tools) > 40:
         raise UserError("tools must be an object with at most 40 configured commands.")
-    if not isinstance(workflows, dict) or not workflows:
-        raise UserError("Define at least one feedback workflow.")
+    if not isinstance(workflows, dict):
+        raise UserError("workflows must be an object.")
     servers = config.setdefault("mcp_servers", {})
     if not isinstance(servers, dict) or not all(valid_name(n) and n != "agentctl" for n in servers):
         raise UserError("MCP servers need valid names; agentctl is reserved.")
@@ -262,6 +262,11 @@ def validate_config(supplied):
                 or any(not isinstance(a, str) or a not in agents or a in main_roles or a in prerequisites
                        for a in reserve) or len(set(reserve)) != len(reserve)):
             raise UserError(f"Workflow {name} reserve_agents must be distinct configured agents outside its lead, reviewer, and prerequisites.")
+        excluded = workflow.get("excluded_agents", [])
+        if (not isinstance(excluded, list) or (kind == "swarm" and excluded)
+                or any(not isinstance(a, str) or a not in agents or a in main_roles or a in prerequisites or a in reserve
+                       for a in excluded) or len(set(excluded)) != len(excluded)):
+            raise UserError(f"Workflow {name} exclusions must name distinct agents outside its assigned roles.")
         if reserve:
             lead = workflow.get("worker") or workflow["agent"]
             if any(not covered(scope, agents[lead]["write_scope"]) for a in reserve for scope in agents[a]["write_scope"]):
@@ -335,12 +340,15 @@ def covered(scope, patterns):
     return False
 
 
-def ask_config(config, agent, folder=None, scopes=(), read_only=False, checks=(), limits_from="default"):
+def ask_config(config, agent, folder=None, scopes=(), read_only=False, checks=(), limits_from="default",
+               delegate=True):
     """Derive a one-agent workflow; scopes and folders can only narrow configured permissions."""
     config = copy.deepcopy(config)
     if agent not in config["agents"]:
         raise UserError(f"Unknown managed agent: {agent}. Run agents list to see configured names.")
     spec = config["agents"][agent]
+    if not delegate:
+        spec["peers"] = []
     requested = [s.strip() for s in scopes]
     if folder:
         clean = Path(folder).as_posix().strip("/")
@@ -378,14 +386,17 @@ def ask_config(config, agent, folder=None, scopes=(), read_only=False, checks=()
     return validate_config(config)
 
 
-def load_agents(root, path=None):
+def load_agents(root, path=None, *, expected_digest=None):
     target = config_path(root, path)
     if not target.is_file():
         raise UserError("No agent configuration found. Run agentctl agents init in this project.")
     try:
         if target.stat().st_size > 512 * 1024:
             raise UserError("Agent configuration exceeds 512 KiB.")
-        return validate_config(json.loads(read_text(target))), target
+        raw = read_text(target)
+        if expected_digest is not None and digest(raw) != expected_digest:
+            raise UserError("Agent definitions changed. Review the agent and save its schedule again.")
+        return validate_config(json.loads(raw)), target
     except json.JSONDecodeError as exc:
         raise UserError(f"Invalid agent configuration JSON: {exc}") from exc
 
@@ -412,8 +423,17 @@ def run_succeeded(record, interactive_ok=False):
     return record["backend"] != "claude-sdk" or record.get("loop_outcome") in {"accepted", "completed"}
 
 
+def exclude_agents(agents, names):
+    if not names:
+        return agents
+    excluded = set(names)
+    return {name: dict(agent, peers=[peer for peer in agent["peers"] if peer not in excluded])
+            for name, agent in agents.items() if name not in excluded}
+
+
 def workflow_agents(agents, workflow):
-    """Give the active workflow's lead access to its explicitly configured reserves."""
+    """Apply team-specific peer exclusions and give the lead access to its reserves."""
+    agents = exclude_agents(agents, workflow.get("excluded_agents", []))
     reserve = workflow.get("reserve_agents", [])
     if not reserve:
         return agents
@@ -442,13 +462,13 @@ def workflow_members(config, name):
 
 
 def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=(), demo=False, carry="", extra="", parent=None, model=None, budget=None,
-                     ask=None, replicas=None, rounds=None, template=None):
+                     ask=None, replicas=None, rounds=None, template=None, expected_agent_digest=None):
     from .runner import prepare_run
     if template is not None:
         # A built-in template is Glass-owned and defines no project commands, so it needs no approval.
         config, source = template, None
     else:
-        config, source = load_agents(root, path)
+        config, source = load_agents(root, path, expected_digest=expected_agent_digest)
     if template is None and not demo:
         # Project tools and MCP servers run only after the operator approved this exact set.
         from .trust import require_trust
@@ -468,12 +488,16 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
             spec["max_rounds"] = rounds
             spec["stable_rounds"] = min(spec["stable_rounds"], rounds)
         config = validate_config(config)
-    config["agents"] = {name: config["agents"][name] for name in workflow_members(config, workflow)}
-    config["workflows"] = {workflow: config["workflows"][workflow]}
+    spec = config["workflows"][workflow].copy()
+    available = exclude_agents(config["agents"], spec.pop("excluded_agents", []))
+    config["agents"] = {name: available[name] for name in workflow_members(config, workflow)}
+    config["workflows"] = {workflow: spec}
     if model:
         for agent in config["agents"].values():
             if agent["backend"] == "claude-sdk":
                 agent["model"] = model
+    from .project import ensure_initialized
+    ensure_initialized(root)
     record = prepare_run(root, cfg, goal, "claude-sdk", "workspace-write", includes=includes,
                          carry=carry, extra=extra, parent=parent, model=model, budget=budget)
     frozen = Path(record["folder"]) / "agents-config.json"
@@ -481,7 +505,7 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
     write_json(frozen, config)
     source = source or frozen
     record.update(agent_workflow=workflow, workflow_type=config["workflows"][workflow]["type"], agents_config_source=str(source),
-                  agents_config_sha256=digest(read_text(source)), frozen_agents_sha256=digest(read_text(frozen)),
+                  agents_config_sha256=expected_agent_digest or digest(read_text(source)), frozen_agents_sha256=digest(read_text(frozen)),
                   agent_names=list(config["agents"]), lead=lead_identity(root, cfg, config, workflow), loop_demo=demo)
     from .common import Store
     Store(root).save(record)

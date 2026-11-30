@@ -52,12 +52,118 @@ class PortableRuntime(unittest.TestCase):
         launch = self.root / "bin" / "agentctl"
         subprocess.run([sys.executable, str(installer), "--link", "--output", str(launch)],
                        check=True, capture_output=True)
+        if sys.platform.startswith("linux"):
+            from agentctl.uninstall import installation
+            with patch.object(sys, "argv", [str(launch)]):
+                self.assertEqual(installation(), launch)
 
         for message in ["Old UI", "Updated UI from checkout"]:
             cli.write_text(f"def main():\n    print({message!r})\n", encoding="utf-8")
             result = subprocess.run([sys.executable, str(launch), "dashboard"], cwd=self.root,
                                     check=True, capture_output=True, text=True)
             self.assertEqual(result.stdout.strip(), message)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux installed launcher")
+    def test_installed_dashboard_uninstalls_only_after_authenticated_confirmation(self):
+        import re
+        import select
+
+        source = Path(__file__).resolve().parents[1]
+        launcher = self.root / "bin" / "agentctl"
+        profile = self.root / "glass-profile"
+        project = self.root / "project"
+        project.mkdir()
+        profile.mkdir()
+        preserved = profile / "config.toml"
+        preserved.write_text("# Keep user settings\n", encoding="utf-8")
+        subprocess.run([sys.executable, str(source / "scripts/install.py"), "--output", str(launcher)],
+                       capture_output=True, check=True)
+        child = subprocess.Popen([str(launcher), "-C", str(project), "dashboard", "--port", "0", "--no-browser"],
+                                 cwd=self.root, env=dict(os.environ, GLASS_CONFIG_HOME=str(profile)),
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        def cleanup():
+            if child.poll() is None:
+                child.terminate()
+            child.communicate(timeout=10)
+
+        self.addCleanup(cleanup)
+        self.assertTrue(select.select([child.stdout], [], [], 10)[0], "Dashboard did not announce its port.")
+        child.stdout.readline()
+        link = child.stdout.readline().decode()
+        match = re.search(r"127\.0\.0\.1:(\d+)(/\?token=[-\w]+)", link)
+        self.assertIsNotNone(match, link)
+        port, launch = match.groups()
+
+        def request(method, path, headers=None, body=None):
+            conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
+            try:
+                conn.request(method, path, body=body, headers=headers or {})
+                response = conn.getresponse()
+                return response.status, response.headers, response.read()
+            finally:
+                conn.close()
+
+        payload = json.dumps({"confirm": "Uninstall Glass"})
+        self.assertEqual(request("POST", "/api/uninstall", body=payload)[0], 403)
+        status, headers, _ = request("GET", launch)
+        self.assertEqual(status, 303)
+        cookie = {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+        _, _, page = request("GET", "/", cookie)
+        token = re.search(rb'name="agentctl-token" content="([^"]+)"', page)[1].decode()
+        auth = dict(cookie, **{"X-Agentctl-Token": token})
+        self.assertEqual(request("POST", "/api/uninstall", auth, "{}")[0], 400)
+        self.assertTrue(launcher.is_file())
+        self.assertEqual(request("POST", "/api/uninstall", auth, payload)[0], 200)
+        self.assertEqual(child.wait(timeout=10), 0)
+        self.assertFalse(launcher.exists())
+        self.assertTrue((project / ".agentctl" / "config.toml").is_file())
+        self.assertTrue(preserved.is_file())
+
+    def test_direct_local_packet_excludes_guidance_outside_the_selected_project(self):
+        from agentctl.common import load_config, read_text
+        from agentctl.runner import prepare_run
+
+        project = self.root / "local"
+        home = self.root / "codex-home"
+        project.mkdir()
+        home.mkdir()
+        (home / "AGENTS.md").write_text("User-wide guidance outside the project.", encoding="utf-8")
+        (project / "AGENTS.md").write_text("Project-specific guidance.", encoding="utf-8")
+        initialize(project)
+        with patch.dict(os.environ, {"CODEX_HOME": str(home)}):
+            record = prepare_run(project, load_config(project), "Inspect local project", "local", "read-only")
+        folder = Path(record["folder"])
+        packet = read_text(folder / "PACKET.md")
+        self.assertIn("Project-specific guidance.", packet)
+        self.assertNotIn("User-wide guidance", packet)
+        if os.name == "posix":
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+
+    def test_uninstall_removes_owned_schedules_and_preserves_their_files(self):
+        from agentctl.common import write_json
+        from agentctl.scheduled_task import task_id
+        from agentctl.uninstall import remove_schedules
+
+        directory = self.root / "profile" / "schedules"
+        project = self.root / "project"
+        ident = task_id(directory, project, "writer")
+        job = {"root": str(project), "agent": "writer"}
+        saved = directory / (ident + ".json")
+        write_json(saved, job)
+        write_json(directory / ("0" * 32 + ".json"), job)
+        write_json(directory / (ident + "-result.json"), {"detail": "Keep this result."})
+        with patch.dict(os.environ, {"GLASS_CONFIG_HOME": str(directory.parent)}), \
+             patch("agentctl.uninstall.task_request", return_value={"state": "Running"}) as scheduler:
+            with self.assertRaisesRegex(UserError, "finish"):
+                remove_schedules()
+            scheduler.assert_called_once_with(ident, "status")
+            scheduler.reset_mock(return_value=True)
+            scheduler.return_value = {"state": "Ready"}
+            remove_schedules()
+            self.assertEqual([call.args for call in scheduler.call_args_list],
+                             [(ident, "status"), (ident, "pause"), (ident, "status"), (ident, "remove")])
+        self.assertEqual(len(list(directory.glob("*.json"))), 3)
 
     def test_workspace_lock_is_exclusive_and_reusable(self):
         path = self.root / "state.lock"
@@ -146,7 +252,6 @@ class PortableRuntime(unittest.TestCase):
     def test_claude_can_draft_without_codex_or_project_tools(self):
         project = self.root / "project"
         project.mkdir()
-        initialize(project)
         sdk = self.root / "claude_agent_sdk.py"
         sdk.write_text("""
 from pathlib import Path
@@ -172,7 +277,7 @@ class ClaudeSDKClient:
     def __init__(self, options): self.options = options
     async def __aenter__(self): return self
     async def __aexit__(self, *args): return None
-    async def query(self, prompt): assert "Compose a demo" in prompt
+    async def query(self, prompt): assert "Compose a demo" in prompt and "StructuredOutput" in prompt
     async def receive_response(self): yield ResultMessage()
 """, encoding="utf-8")
         with patch.dict(os.environ, {"PYTHONPATH": str(self.root)}):
@@ -184,7 +289,182 @@ class ClaudeSDKClient:
                                          "backends": ["claude-sdk"]})
         self.assertEqual(result["summary"], "Claude fixture")
         self.assertEqual(result["agents"][0]["backend"], "claude-sdk")
+        self.assertTrue((project / ".agentctl" / "config.toml").is_file())
         self.assertFalse((project / ".agentctl" / "agents.json").exists())
+
+    def test_managed_cli_prepares_a_project_with_only_agent_definitions(self):
+        from agentctl.agent_config import starter_config
+        from agentctl.common import write_json
+        write_json(self.root / ".agentctl" / "agents.json", starter_config())
+        command = [sys.executable, "-m", "agentctl", "-C", str(self.root)]
+        checked = subprocess.run(command + ["agents", "validate"], capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertFalse((self.root / ".agentctl" / "config.toml").exists())
+        prepared = subprocess.run(command + ["agents", "run", "Review project", "--prepare-only"],
+                                  capture_output=True, text=True)
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertIn("No agents launched", prepared.stdout)
+        self.assertTrue((self.root / ".agentctl" / "config.toml").is_file())
+
+    def test_windows_picker_submits_the_fixed_script_as_one_argument(self):
+        from base64 import b64decode
+        from agentctl.dashboard_windows import _FOLDER_DIALOG, choose_folder
+        result = subprocess.CompletedProcess([], 0, stdout="C:\\Projets\\Équipe\r\n".encode("utf-8"), stderr=b"")
+        with patch("agentctl.dashboard_windows.sys.platform", "win32"), \
+             patch.dict(os.environ, {"SystemRoot": r"C:\Windows"}), \
+             patch("agentctl.dashboard_windows.subprocess.CREATE_NO_WINDOW", 0, create=True), \
+             patch("agentctl.dashboard_windows.subprocess.run", return_value=result) as run:
+            self.assertEqual(choose_folder(), r"C:\Projets\Équipe")
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[-3:-1], ["-STA", "-EncodedCommand"])
+        self.assertEqual(b64decode(argv[-1]).decode("utf-16-le"), _FOLDER_DIALOG)
+
+    def test_windows_daily_schedule_registers_controls_and_checks_the_approved_revision(self):
+        from agentctl import scheduled_task as tasks
+        from agentctl.common import read_text, write_json
+        from agentctl.dashboard_teams import read_team_config
+
+        project = self.root / "Project with spaces"
+        profile = self.root / "Windows profile"
+        launcher = self.root / "pythonw.exe"
+        launcher.touch()
+        project.mkdir()
+        initialize(project)
+        initialize_agents(project)
+        config, revision = read_team_config(project)
+        registered = {}
+        actions = []
+
+        def scheduler(ident, action, **fields):
+            actions.append(action)
+            if action == "save":
+                self.assertEqual(fields["exe"], str(launcher))
+                self.assertIn('-I -m agentctl.scheduled_task "', fields["arguments"])
+                self.assertNotIn("Inspect inbox", fields["arguments"])
+                self.assertEqual(fields["time"], "08:30")
+                registered.update(state="Ready", paused=fields["paused"], next_run=None)
+            if action == "pause":
+                registered.update(state="Disabled", paused=True)
+            if action == "resume":
+                registered.update(state="Ready", paused=False)
+            if action == "status":
+                return dict(registered)
+
+        with patch.dict(os.environ, {"GLASS_CONFIG_HOME": str(profile)}), \
+             patch.object(tasks, "available", return_value=True), \
+             patch.object(tasks.sys, "platform", "win32"), \
+             patch.object(tasks.sys, "executable", str(self.root / "python.exe")), \
+             patch.object(tasks, "task_request", side_effect=scheduler), \
+             patch.object(tasks, "execute_run", side_effect=lambda *args, **kwargs: dict(
+                 args[2], status="completed", loop_outcome="completed", answer_excerpt="Inbox inspected.")) as execute:
+            self.assertIsNone(tasks.schedule(project, "worker")["job"])
+            body = {"revision": revision, "goal": "Inspect inbox", "time": "08:30"}
+            scheduled = tasks.schedule(project, "worker", "save", body)["job"]
+            self.assertEqual(scheduled["goal"], body["goal"])
+            self.assertFalse(scheduled["scheduler"]["paused"])
+            def reject_registration(ident, action, **fields):
+                if action == "save":
+                    raise UserError("Registration failed")
+                return scheduler(ident, action, **fields)
+
+            with patch.object(tasks, "task_request", side_effect=reject_registration):
+                with self.assertRaisesRegex(UserError, "Registration failed"):
+                    tasks.schedule(project, "worker", "save", dict(body, goal="Replacement task"))
+            self.assertEqual(tasks.schedule(project, "worker")["job"]["goal"], body["goal"])
+            tasks.schedule(project, "worker", "run")
+            self.assertIn("run", actions)
+            self.assertTrue(tasks.schedule(project, "worker", "pause")["job"]["scheduler"]["paused"])
+            self.assertFalse(tasks.schedule(project, "worker", "resume")["job"]["scheduler"]["paused"])
+            overview = tasks.schedule_overview(project, pause_all=True)
+            self.assertEqual([job["agent"] for job in overview], ["worker"])
+            self.assertTrue(overview[0]["scheduler"]["paused"])
+            path, = (profile / "schedules").glob("*.json")
+            approved_job = tasks.job_digest(tasks.read_job(path))
+            self.assertEqual(tasks.run_job(path, "stale Windows task"), 1)
+            execute.assert_not_called()
+            self.assertEqual(tasks.run_job(path, approved_job), 0)
+            frozen = Path(execute.call_args.args[2]["folder"]) / "agents-config.json"
+            self.assertEqual(list(json.loads(read_text(frozen))["agents"]), ["worker"])
+            self.assertEqual(tasks.schedule(project, "worker")["job"]["last"]["detail"], "Inbox inspected.")
+            config["agents"]["worker"]["instructions"] = "Changed after approval."
+            write_json(project / ".agentctl" / "agents.json", config)
+            self.assertEqual(tasks.run_job(path, approved_job), 1)
+            execute.assert_called_once()
+            needs_review = tasks.schedule(project, "worker")["job"]
+            self.assertTrue(needs_review["needs_review"])
+            self.assertIn("save its schedule again", needs_review["last"]["detail"])
+
+    def test_retention_expires_only_finished_runs_and_preserves_other_project_files(self):
+        from agentctl import retention
+        from agentctl.common import new_id
+
+        project = self.root / "project"
+        project.mkdir()
+        initialize(project)
+        store = Store(project)
+
+        def record(status, created):
+            ident = new_id()
+            folder = project / ".agentctl" / "runs" / ident
+            folder.mkdir(parents=True)
+            (folder / "stderr.log").write_bytes(b"fixture")
+            store.save({"id": ident, "status": status, "created": created, "folder": str(folder), "goal": "Fixture task"})
+            return ident, folder
+
+        old = "2020-01-01T00:00:00+00:00"
+        expired, expired_folder = record("completed", old)
+        active, active_folder = record("running", old)
+        with patch.dict(os.environ, {"GLASS_CONFIG_HOME": str(self.root / "profile")}):
+            self.assertEqual(retention.summary(project)["artifact_bytes"], 14)
+            retention.save_policy(project, 30)
+            self.assertEqual(retention.prune(project, keep=[expired]), [])
+            with self.assertRaisesRegex(UserError, "Active runs"):
+                retention.prune(project, ids=[expired, active])
+            self.assertEqual(retention.prune(project), [expired])
+            self.assertFalse(expired_folder.exists())
+            self.assertTrue(active_folder.exists())
+            self.assertEqual(store.ids(), {active})
+            self.assertTrue((project / "AGENTS.md").is_file())
+
+    def test_linux_daily_schedule_writes_user_units_and_controls_the_timer(self):
+        from agentctl import scheduled_task as tasks, scheduled_task_linux as linux
+        from agentctl.dashboard_teams import read_team_config
+
+        project = self.root / "project"
+        profile = self.root / "profile with %H and $HOME"
+        project.mkdir()
+        initialize(project)
+        initialize_agents(project)
+        _, revision = read_team_config(project)
+        commands = []
+
+        def manager(*args):
+            commands.append(args)
+            if args[0] == "show":
+                if args[-1].endswith(".timer"):
+                    return "LoadState=loaded\nActiveState=active\nNextElapseUSecRealtime=@1893456000\n"
+                return "ActiveState=inactive\nExecMainStatus=0\nExecMainStartTimestamp=\n"
+            return ""
+
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(profile), "GLASS_CONFIG_HOME": str(profile / "glass")}), \
+             patch.object(tasks.sys, "platform", "linux"), patch.object(tasks, "available", return_value=True), \
+             patch.object(linux, "systemctl", side_effect=manager):
+            job = tasks.schedule(project, "worker", "save", {"goal": "Review yesterday's files",
+                                                              "time": "07:15", "revision": revision})["job"]
+            unit_dir = profile / "systemd" / "user"
+            service, = unit_dir.glob("*.service")
+            timer, = unit_dir.glob("*.timer")
+            self.assertIn("OnCalendar=*-*-* 07:15:00", timer.read_text(encoding="utf-8"))
+            command = service.read_text(encoding="utf-8")
+            self.assertIn("%%H and $HOME", command)
+            self.assertNotIn("Review yesterday", command)
+            self.assertEqual(job["scheduler"]["next_run"], "2030-01-01T00:00:00+00:00")
+            tasks.schedule(project, "worker", "run")
+            tasks.schedule(project, "worker", "pause")
+            tasks.schedule(project, "worker", "resume")
+            self.assertIn(("--no-block", "start", "--", service.name), commands)
+            self.assertIn(("disable", "--now", "--", timer.name), commands)
+            self.assertIn(("enable", "--now", "--", timer.name), commands)
 
     def test_managed_worker_reads_updated_scope_through_authenticated_dashboard(self):
         project = self.root / "project"

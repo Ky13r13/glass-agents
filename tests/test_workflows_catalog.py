@@ -78,16 +78,42 @@ class WorkflowCatalogTests(BaseWorkspace):
         self.assertEqual(template_config("docs", model="gpt-x")["agents"]["doc-write"]["model"], "gpt-x")
 
     def test_cli_dry_run_prints_configuration_but_does_not_launch(self):
+        fresh = self.base / "workflow preview"
+        fresh.mkdir()
         with patch("agentctl.cli.execute_run", side_effect=AssertionError("must not run")):
-            rc, output, err = self.cli("workflow", "run", "bugfix", "--goal", "Fix CSV output", "--dry-run")
+            rc, output, err = self.cli("-C", str(fresh), "workflow", "run", "bugfix", "--goal", "Fix CSV output", "--dry-run")
         self.assertEqual(rc, 0, err)
         self.assertIn("No models launched", err)
         self.assertIn("implement", json.loads(output)["agents"])
+        self.assertEqual(list(fresh.iterdir()), [])
 
     def test_cli_export_stdout_is_a_loadable_configuration(self):
-        rc, output, err = self.cli("workflow", "export", "bugfix")
+        fresh = self.base / "workflow export"
+        fresh.mkdir()
+        rc, output, err = self.cli("-C", str(fresh), "workflow", "export", "bugfix")
         self.assertEqual(rc, 0, err)
         self.assertEqual(validate_config(json.loads(output))["workflows"]["bugfix"]["prerequisites"], ["diagnose"])
+        self.assertEqual(list(fresh.iterdir()), [])
+
+    def test_cli_workflow_run_initializes_the_project_before_execution(self):
+        fresh = self.base / "fresh workflow"
+        fresh.mkdir()
+        guide = fresh / "AGENTS.md"
+        guide.write_text("# Existing guidance\n", encoding="utf-8")
+
+        def finish(root, cfg, record):
+            self.assertEqual(root, fresh)
+            self.assertTrue((fresh / ".agentctl" / "config.toml").is_file())
+            self.assertEqual(record["agent_workflow"], "code-review")
+            return dict(record, status="completed", loop_outcome="completed")
+
+        with patch("agentctl.cli.execute_run", side_effect=finish) as execute:
+            rc, output, err = self.cli("-C", str(fresh), "workflow", "run", "code-review", "--goal", "Review the CSV export")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("completed", output)
+        execute.assert_called_once()
+        self.assertEqual(guide.read_text(encoding="utf-8"), "# Existing guidance\n")
+        self.assertFalse((fresh / ".agentctl" / "agents.json").exists())
 
     def test_prepared_template_needs_no_project_agents_file(self):
         record = prepare_template(self.root, self.cfg, "code-review", "Review the CSV export")

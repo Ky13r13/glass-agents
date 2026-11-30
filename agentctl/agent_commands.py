@@ -10,7 +10,7 @@ import time
 from .agent_config import initialize_agents, load_agents, prepare_feedback, run_succeeded
 from .agent_runtime import read_mail, send_mail
 from .common import Store, UserError, lock, read_text, require_init, safe_terminal, state_dir
-from .project import initialize
+from .project import ensure_initialized
 from .runner import execute_run, print_run
 
 
@@ -216,11 +216,9 @@ def dispatch_agents(root, cfg, args):
             output(projection)
         return 0
     if command == "init":
-        if not (state_dir(root) / "config.toml").exists():
-            initialize(root)
+        ensure_initialized(root)
         output(initialize_agents(root))
         return 0
-    require_init(root)
     if command in {"list", "validate"}:
         from .trust import trust_status
         config, path = load_agents(root, args.config)
@@ -274,6 +272,7 @@ def dispatch_agents(root, cfg, args):
             record = execute_run(root, cfg, record)
         print_run(record)
         return 0 if run_succeeded(record) else 1
+    require_init(root)
     record = record_for(root, args.run_id)
     if command == "apply":
         return apply_candidate(root, cfg, record, args)

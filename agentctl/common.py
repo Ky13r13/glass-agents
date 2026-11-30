@@ -145,7 +145,7 @@ def project_root(path):
     if not path.is_dir():
         raise UserError(f"Not a directory: {path}")
     for parent in [path, *path.parents]:
-        if (parent / ".agentctl" / "config.toml").is_file():
+        if any((parent / ".agentctl" / name).is_file() for name in ("config.toml", "agents.json")):
             return parent
     result = run_command(["git", "rev-parse", "--show-toplevel"], path)
     if result and result.returncode == 0:
@@ -333,6 +333,14 @@ class Store:
         with self.connect() as db:
             db.execute("INSERT INTO runs VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                        (record["id"], record["created"], json.dumps(record)))
+
+    def delete(self, run_id):
+        with self.connect() as db:
+            db.execute("DELETE FROM runs WHERE id=?", (run_id,))
+
+    def ids(self):
+        with self.connect() as db:
+            return {row[0] for row in db.execute("SELECT id FROM runs")}
 
     def get(self, run_id=None):
         with self.connect() as db:

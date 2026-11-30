@@ -14,7 +14,9 @@ bash install.sh --link --replace
 
 Then use `agentctl dashboard` from your project folder, or `agentctl dashboard --demo` from anywhere. The demo uses a temporary project with synthetic activity. Press Ctrl+C to stop the dashboard. Restart it after updating Glass to load the new UI.
 
-On Windows, follow the [one-time installation](docs/WINDOWS_SETUP.md). In a fresh terminal, run `agentctl dashboard` from any folder. In Glass, click **Browse folders**, choose your project folder, then click **Open project**. Glass runs its initial setup in the folder you choose.
+On Windows, double-click **Install Glass.cmd** during [one-time setup](docs/WINDOWS_SETUP.md), then open **Glass** from the Start menu. Choose a project folder in the browser. To schedule a saved agent, open **Teams → Agent library**, select the agent, and click **Schedule task**.
+
+On Linux with a systemd user session, use the same **Schedule task** controls in the dashboard. [Linux scheduling](docs/LINUX_SETUP.md#schedule-a-daily-dashboard-task)
 
 On the communication map, each agent appears as a glass droplet. Select one to follow its messages, see its current task, or address it during a live managed run.
 
@@ -25,6 +27,10 @@ agentctl -C /path/to/your/project dashboard
 ~~~
 
 The dashboard runs at **http://127.0.0.1:8765**. Glass prints a **single-use link** (`http://127.0.0.1:8765/?token=…`) in the terminal and opens it in your browser. Opening the link signs that browser in with a session cookie; the plain address shows a sign-in notice instead, because any local user or program can reach a loopback port. For a second browser, use the fresh link Glass prints after each sign-in. In **Connections**, set the path to your existing Codex or OpenCode executable, then use **New agent** to choose a CLI, model, access mode, task, and optional input files. CLI authentication is reused from your terminal environment. **Check CLI** tests executable discovery/version, not provider authentication.
+
+**Connections → Storage** shows the active install, settings, and project log paths, with **Uninstall Glass** for installer-managed copies. [Safety, storage, and uninstall](docs/SAFETY_AND_STORAGE.md)
+
+Open **Docs** in the dashboard for the offline Windows and Linux guides, agent workflows, scheduling, and the access-verification checklist.
 
 In **Teams**, describe a project, choose **Draft with** (Codex, Claude Code, or Ollama), and click **Draft team**. Use **Load models** to choose a model by name. The planner uses bundled drafting guidance, matching skills and configured project tools to propose assignments for each delegate. Choose the runtimes the planner is allowed to put on the team separately. Glass shows the drafting stage, elapsed time, and the last provider activity. Choose **Start a new project** to include scaffolding in the approved run. Review the draft, save it, then click **Launch team**. Follow exchanges in the communication map and open **Results** for the output.
 
@@ -80,11 +86,13 @@ Glass ships Ponytail and 328 ECC skill IDs. Find them in **Teams → Agent setti
 In the mixed example, a Codex coder asks a Claude SDK advisor to inspect the code. Glass delivers the advisor's messages and result to the coder, then runs the configured Python checks and calls an independent reviewer. With the managed runtime installed and both providers authenticated, try the example from this repository.
 
 ~~~bash
-python3 -m agentctl agents init
 python3 -m agentctl agents validate --config examples/agents-mixed.json
+python3 -m agentctl agents trust --config examples/agents-mixed.json
 python3 -m agentctl agents run "Trace how Glass records a failed project check" \
   --config examples/agents-mixed.json --workflow codex-led
 ~~~
+
+Review the listed test command before approving it. Glass initializes the project during run preparation if needed.
 
 Each agent's `backend`, optional `model`, and `peers` list determine who runs each role and who can contact whom. Codex, OpenCode, Ollama, and Claude SDK agents can initiate peer requests. Claude, Codex and OpenCode agents do this through MCP tools within a single session; Ollama agents use one structured operation per turn. A message waits in the recipient's mailbox. A delegated task starts the recipient and returns its answer to the caller. Follow the exchange in the dashboard or with `agentctl agents events RUN_ID --follow`.
 

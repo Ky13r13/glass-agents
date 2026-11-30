@@ -45,6 +45,10 @@ def normalize_draft(proposal, config, backends, limit, mode):
         raise UserError(f"The planner must return 1 to {limit} agents.")
     agents = {row["name"]: {key: row[key] for key in ("backend", "instructions", "write_scope", "peers", "skills")}
               for row in rows}
+    missing = [row["name"] for row in rows if not row["instructions"].strip()]
+    if missing:
+        raise UserError("The proposal had empty instructions for " + ", ".join(missing[:5]) +
+                        ". Draft again or add those roles manually.")
     for row in rows:
         agents[row["name"]]["project_tools"] = row.get("project_tools", [])
     if len(rows) != len(agents) or any(agent["backend"] not in backends for agent in agents.values()):
@@ -112,7 +116,9 @@ def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", mod
     skills = draft_catalog(goal)
     tools = {name: spec["description"][:240] for name, spec in config["tools"].items()}
     role = object_shape(name=STRING, backend={"type": "string", "enum": list(dict.fromkeys(backends))},
-                        instructions=STRING, write_scope=STRINGS, peers=STRINGS,
+                        instructions={**STRING, "description": "Required non-empty directions for this agent: "
+                                      "what to do, what to deliver, and any peer or tool to call."},
+                        write_scope=STRINGS, peers=STRINGS,
                         skills={"type": "array", "items": {"type": "string", "enum": list(skills)}})
     if tools:
         role["properties"]["project_tools"] = {"type": "array", "items": {"type": "string", "enum": list(tools)}}

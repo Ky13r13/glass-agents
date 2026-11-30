@@ -28,7 +28,6 @@ Use one project per client. Put a brief in `inputs/brief.md` containing the repo
 
 ```bash
 cd /path/to/client-project
-agentctl init
 agentctl workflow run client-report \
   --goal "Use inputs/brief.md; reconcile source totals, identify exceptions, and draft the weekly report" \
   --include inputs/brief.md --dry-run

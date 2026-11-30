@@ -322,6 +322,11 @@ def map_text(scan):
     return "\n".join(lines)
 
 
+def ensure_initialized(root):
+    if not (state_dir(root) / "config.toml").is_file():
+        initialize(root)
+
+
 def initialize(root):
     cfg = load_config(root)
     scan = inventory(root, cfg)
@@ -571,13 +576,17 @@ def rank_files(scan, goal, includes=()):
     return sorted(ranked, key=lambda x: (-x[0], x[1]))
 
 
-def guidance_sources(root):
+def guidance_sources(root, *, project_only=False):
     # Estimates standard discovery from user config and the launch directory.
     # Profiles, managed policy, skills, and harness text are not introspectable here.
     codex_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
     merged = {}
-    for cfg_path in [codex_home / "config.toml", root / ".codex" / "config.toml"]:
+    config_paths = [root / ".codex" / "config.toml"] if project_only else [
+        codex_home / "config.toml", root / ".codex" / "config.toml"]
+    for cfg_path in config_paths:
         try:
+            if project_only and not cfg_path.resolve().is_relative_to(root):
+                continue
             merged.update(tomllib.loads(read_text(cfg_path)))
         except (OSError, tomllib.TOMLDecodeError):
             pass
@@ -585,20 +594,21 @@ def guidance_sources(root):
     if not isinstance(fallbacks, list):
         fallbacks = []
     names = ["AGENTS.override.md", "AGENTS.md"] + [p for p in fallbacks if isinstance(p, str) and Path(p).name == p]
-    roots = [codex_home]
-    p = run_command(["git", "rev-parse", "--show-toplevel"], root)
-    git_root = Path(p.stdout.decode().strip()).resolve() if p and p.returncode == 0 else root
-    if root.is_relative_to(git_root):
-        parts = root.relative_to(git_root).parts
-        roots += [git_root.joinpath(*parts[:i]) for i in range(len(parts) + 1)]
+    if project_only:
+        roots = [root]
     else:
-        roots += [root]
+        p = run_command(["git", "rev-parse", "--show-toplevel"], root)
+        git_root = Path(p.stdout.decode().strip()).resolve() if p and p.returncode == 0 else root
+        roots = [codex_home, root]
+        if root.is_relative_to(git_root):
+            parts = root.relative_to(git_root).parts
+            roots = [codex_home, *(git_root.joinpath(*parts[:i]) for i in range(len(parts) + 1))]
     result = []
     for index, folder in enumerate(roots):
-        for name in names[:2] if index == 0 else names:
+        for name in names[:2] if index == 0 and not project_only else names:
             path = folder / name
             try:
-                if path.is_symlink() or path.stat().st_size > 1048576:
+                if is_link(path) or path.stat().st_size > 1048576:
                     continue
                 content = read_text(path)
             except OSError:

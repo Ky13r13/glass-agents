@@ -145,7 +145,7 @@ def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", 
         raise UserError("v0.1 codex-local is an experimental read-only compatibility route. Use hosted codex for edits.")
     run_id = new_id()
     folder = state_dir(root) / "runs" / run_id
-    folder.mkdir(parents=True, exist_ok=False)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=False)
     manifest = build_packet(root, cfg, goal, folder, backend, includes, carry, extra, budget, permission, managed_contract)
     record = {"id": run_id, "created": now(), "goal": goal, "objective": goal, "backend": backend, "permission": permission,
               "model": model, "status": "prepared", "parent": parent, "folder": str(folder),
@@ -173,10 +173,11 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
     # Rebuild packets rather than launching evidence from an outdated snapshot.
     if snapshot(root, cfg)["fingerprint"] != record["before"]["fingerprint"]:
         raise UserError("Repository files changed since preparation. Use start/resume to prepare fresh context.")
-    current_guides = [{k: v for k, v in g.items() if k != "text"} for g in guidance_sources(root)]
+    backend = record["backend"]
+    current_guides = [{k: v for k, v in g.items() if k != "text"}
+                      for g in guidance_sources(root, project_only=backend == "local")]
     if current_guides != record["manifest"]["guidance_estimate"]:
         raise UserError("Observed Codex guidance changed since preparation. Prepare a fresh context packet.")
-    backend = record["backend"]
     if record.get("output_schema_file"):
         schema = Path(record["output_schema_file"])
         if (schema.is_symlink() or not schema.resolve().is_relative_to(folder.resolve())

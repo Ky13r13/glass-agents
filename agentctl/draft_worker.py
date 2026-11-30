@@ -27,7 +27,8 @@ async def claude_proposal(prompt, schema, cli_path, model):
     )
     result = None
     async with ClaudeSDKClient(options=options) as client:
-        await client.query(prompt)
+        await client.query(prompt + "\nSubmit the team through StructuredOutput. "
+                           "Fill in the instructions field for every agent with concrete directions for its role.")
         async for message in client.receive_response():
             activity()
             if isinstance(message, ResultMessage):

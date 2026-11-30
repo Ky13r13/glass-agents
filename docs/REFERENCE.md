@@ -2,7 +2,7 @@
 
 For a checkout you actively update on Linux or WSL, use `bash install.sh --link --replace` once. The installed `agentctl` command then uses that checkout. Restart an open dashboard after an update to load the current UI.
 
-Global directory option: `agentctl -C /path/to/project COMMAND`. The directory flag goes before the subcommand. The app finds the nearest initialized ancestor, otherwise the Git root, otherwise the supplied directory.
+Global directory option: `agentctl -C /path/to/project COMMAND`. The directory flag goes before the subcommand. The app finds the nearest ancestor with Glass project settings or managed-agent definitions, otherwise the Git root, otherwise the supplied directory.
 
 | Command | Action |
 |---|---|
@@ -49,6 +49,16 @@ Feedback reviewers and swarm critics assess maintainability alongside correctnes
 ## Editable defaults
 
 **dashboard** supports --port, --no-browser and --demo on Linux, WSL, and native Windows. On Windows, run `agentctl dashboard` and choose an existing project folder in the browser. Glass initializes that exact folder if needed and keeps it open for the lifetime of the dashboard process. On Linux and WSL, the command uses the current project. To open a project directly on any platform, put the global -C project option before the command. The synthetic demo creates its own temporary workspace. **Teams** can draft with Codex, Claude Code, or Ollama, accepts a planner model override, and allows cancelling an in-progress draft. The run panel offers **Write access** for eligible queued and active runs.
+
+**Teams** launches saved teams by name. **Agent library** saves standalone definitions in the project. Agent JSON export and import carry reusable configuration. Project tool and MCP settings, peer links, and run context stay with their project or run.
+
+**Connections → Storage** lists paths used by the current process. **Uninstall Glass** removes the detected installer-managed copy and its registered schedules after confirmation. [Safety and storage reference](SAFETY_AND_STORAGE.md)
+
+**Schedule task** registers one daily job per saved agent per project with Windows Task Scheduler or the Linux systemd user manager. Glass stores schedule configuration and the latest result in the user profile and writes run artifacts to the project. Scheduled invocations run one agent and use a fresh session. They verify the saved revision of the agent definitions before execution.
+
+Managed `agents run`, `agents ask`, and Claude SDK `start`/`context` initialize the project during preparation when valid agent definitions are already present. Use `agents init` to create starter definitions for a new CLI project.
+
+Built-in `workflow run` initializes the project when it prepares a real run. `workflow list`, `workflow export`, and `workflow run --dry-run` run without project initialization and write no project state. `agentctl init` remains available to set up the project separately.
 
 The scripted start/context/resume commands also accept **--backend opencode**. OpenCode runs use the CLI's own permissions and require workspace-write scheduling; --read-only is rejected for this backend. Interactive terminal mode remains Codex-only. The dashboard supports managed headless tasks and fresh follow-ups.
 

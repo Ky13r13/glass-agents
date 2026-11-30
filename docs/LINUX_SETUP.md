@@ -1,5 +1,11 @@
 # Linux / GTX 1050 Ti 4 GB
 
+## Schedule a daily dashboard task
+
+In **Teams → Agent library**, select a saved agent and click **Schedule task**. Enter a task and a local time, then save it. Use **Run now** to test the task and **Pause** or **Resume** to manage future starts. Open the last run from the same dialog.
+
+This uses your systemd user manager, so the dashboard can be closed. The Linux user manager must be active. Missed runs are skipped while the timer is inactive. If a provider CLI is outside the user manager's PATH, set its absolute path in **Connections**. The [manual timer examples](AUTOMATION_AND_REVENUE.md#optional-linux-scheduling) also remain available.
+
 ## Division of work
 
 Use hosted Codex for code changes, architecture decisions, and difficult debugging. Use a local 7B quantized model for focused source explanations and small analysis tasks. Hosted inference does not use your GPU; compilers, tests, and local models still use your machine's resources.
