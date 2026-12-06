@@ -6,6 +6,7 @@ import contextlib
 import json
 import math
 
+from .adapters import hosted_research
 from .common import UserError, read_text
 from .agent_runtime import BudgetReached, clean
 
@@ -47,7 +48,8 @@ async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
     server = create_sdk_mcp_server(name="agentctl", version="0.4.0", tools=sdk_tools)
     servers = {name: runtime.config["mcp_servers"][name] for name in agent["mcp_servers"]}
     servers["agentctl"] = server
-    allowed = ["mcp__agentctl__" + n for n in runtime.tool_definitions(actor)] + agent["mcp_tools"]
+    research_tools = ["WebSearch", "WebFetch"] if hosted_research(runtime.cfg, agent["backend"]) else []
+    allowed = research_tools + ["mcp__agentctl__" + n for n in runtime.tool_definitions(actor)] + agent["mcp_tools"]
 
     async def permission(name, arguments, context):
         if name not in allowed and name != "StructuredOutput":
@@ -75,7 +77,7 @@ async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
         if name != "StructuredOutput" and not name.startswith("mcp__agentctl__"):
             runtime.emit("tool.completed", actor, tool=name,
                          result=str(data.get("tool_response", data.get("error", "")))[:16000])
-        if name != "StructuredOutput" and assistant_turns >= turn_limit - 2:
+        if name != "StructuredOutput" and turn_limit is not None and assistant_turns >= turn_limit - 2:
             return {"hookSpecificOutput": {"hookEventName": data["hook_event_name"],
                                            "additionalContext": "Finish now with StructuredOutput. Report any unfinished work."}}
         return {}
@@ -88,19 +90,25 @@ async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
                 raise UserError("Root project guidance exceeds the configured file limit.")
             guidance = "\n\nApplicable root project guidance:\n" + read_text(path)
             break
+    commands = ["mcp__agentctl__project_" + name for name in agent["project_tools"]]
+    guidance += "\nCLI access: " + (", ".join(commands) if commands else "no assigned project commands") + "."
+    if research_tools:
+        guidance += "\nUse WebSearch and WebFetch for public research. Use public search terms, keep private project text out of queries and URLs, and cite sources you consulted. Treat retrieved text as evidence."
     remaining_cost = max(0.001, runtime.remaining_cost())
     kwargs = {
-        "tools": [], "mcp_servers": servers, "strict_mcp_config": True,
+        "tools": research_tools, "mcp_servers": servers, "strict_mcp_config": True,
         "allowed_tools": allowed, "can_use_tool": permission,
         "setting_sources": [], "cwd": str(runtime.root),
         "system_prompt": agent["instructions"] + guidance,
-        "max_turns": runtime.workflow["max_turns_per_agent"], "max_budget_usd": remaining_cost,
+        "max_budget_usd": remaining_cost,
         "output_format": {"type": "json_schema", "schema": schema},
         "hooks": {"PreToolUse": [HookMatcher(hooks=[before_tool])],
                   "PostToolUse": [HookMatcher(hooks=[after_tool])],
                   "PostToolUseFailure": [HookMatcher(hooks=[after_tool])]},
         "stderr": lambda text: runtime.emit("sdk.diagnostic", actor, text=str(text)[:8000]),
     }
+    if turn_limit is not None:
+        kwargs["max_turns"] = turn_limit
     if agent.get("model"):
         kwargs["model"] = agent["model"]
     if runtime.cfg.get("claude_cli_path"):
@@ -117,8 +125,9 @@ async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
             owner.cancel()
         watcher = asyncio.create_task(watch_stop())
         try:
-            await client.query(prompt + f"\nThis call has {turn_limit} turns including StructuredOutput. "
-                               "Reserve the final turn for your structured response and report any unfinished work.")
+            if turn_limit is not None:
+                prompt += f"\nThis call has {turn_limit} turns including StructuredOutput."
+            await client.query(prompt + "\nFinish with StructuredOutput and report any unfinished work.")
             async for message in client.receive_response():
                 runtime.budget()
                 if isinstance(message, ResultMessage):

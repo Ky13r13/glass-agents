@@ -138,7 +138,7 @@ def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", mod
             contract, schema_file = root / "task.txt", root / "schema.json"
             write_text(contract, prompt)
             write_json(schema_file, schema)
-            argv = codex_command(cfg, root, output, "read-only", model=model, output_schema=schema_file)
+            argv = codex_command(dict(cfg, web_research="off"), root, output, "read-only", model=model, output_schema=schema_file)
         else:
             contract = root / "request.json"
             write_json(contract, {"provider": provider, "prompt": prompt, "schema": schema, "config": cfg,

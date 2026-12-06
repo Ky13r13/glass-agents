@@ -15,7 +15,7 @@ import time
 
 from .adapters import event_summary
 from .agent_config import validate_value
-from .agent_runtime import BudgetReached, clean, object_schema, read_mail
+from .agent_runtime import BudgetReached, clean, object_schema, read_mail, steps
 from .common import Store, UserError, digest, new_id, read_text, write_json, write_text
 from .delegation import PeerTaskTooLarge
 from .processes import run_process_thread
@@ -119,7 +119,9 @@ async def mcp_call(runtime, actor, goal, prompt, stack, final_schema, call_id):
     role += ("\nGlass tools are available through the MCP server named glass: " + ", ".join(tools) + ". "
              "call_agent runs a peer now and returns its result; send_message queues a note for a peer; "
              "read_messages shows notes addressed to you; read_skill loads an assigned skill. "
-             f"You can use them during this session, up to {limit} calls in total. Do not start nested agentctl runs.")
+             "Do not start nested agentctl runs.")
+    if limit is not None:
+        role += f" This session allows up to {limit} Glass tool calls."
     mail = read_mail(runtime.folder, actor)[-15:]
     role += f"\nRecent messages addressed to you: {json.dumps(clean(mail), ensure_ascii=False)}"
     role += f"\nWhen finished, return only JSON matching this schema:\n{json.dumps(final_schema)}"
@@ -158,13 +160,14 @@ async def native_call(runtime, actor, goal, prompt, stack, final_schema, reviewe
     history = deque(maxlen=4)
     loaded_skills = {}
     limit = runtime.workflow["max_turns_per_agent"]
-    for turn in range(1, limit + 1):
+    for turn in steps(limit):
         async with runtime.action_guard.hold():
             runtime.budget()
             mail = read_mail(runtime.folder, actor)[-15:]
             contract = f"{role}\nRecent messages addressed to you: {json.dumps(clean(mail), ensure_ascii=False)}"
             if has_actions:
-                contract += f"\nTurn {turn} of {limit}. Choose one operation or final.\n" + "\n".join(history)
+                position = f"{turn} of {limit}" if limit is not None else str(turn)
+                contract += f"\nTurn {position}. Choose one operation or final.\n" + "\n".join(history)
             if loaded_skills:
                 contract += "\nLoaded skill instructions:\n" + "\n\n".join(loaded_skills.values())
             answer = await run_turn(runtime, actor, goal, contract, schema, turn, call_id)

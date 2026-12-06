@@ -136,9 +136,8 @@ def save_team(root, body):
     validated = validate_config(config)
     if workflow is not None and not previous:
         count = len(workflow_members(validated, name))
-        if count > 12:
-            validated["workflows"][name].update(max_agent_calls=3 * count, max_tool_calls=4 * count,
-                                                max_turns_per_agent=2 * count, timeout_seconds=120 * count)
+        spec = validated["workflows"][name]
+        spec["timeout_seconds"] = max(spec["timeout_seconds"], 120 * count)
     return write_team_config(root, validated, revision)
 
 

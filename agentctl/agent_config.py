@@ -14,9 +14,9 @@ from .tool_broker import delegates_to_local
 NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,39}")
 BACKENDS = {"claude-sdk", "codex", "opencode", "local", "codex-local"}
 MAX_MANAGED_AGENTS = 250
-LIMITS = {"max_iterations": 3, "max_agent_calls": 12, "max_tool_calls": 40,
-          "max_depth": 3, "timeout_seconds": 900, "max_turns_per_agent": 12,
-          "max_reported_cost_usd": 5.0}
+LIMITS = {"max_iterations": None, "max_agent_calls": None, "max_tool_calls": None,
+          "max_depth": 3, "timeout_seconds": 3600, "max_turns_per_agent": None,
+          "max_reported_cost_usd": 10.0}
 
 
 def config_path(root, path=None):
@@ -278,6 +278,8 @@ def validate_config(supplied):
         for key, default in LIMITS.items():
             workflow.setdefault(key, default)
             value = workflow[key]
+            if default is None and value is None:
+                continue
             if key == "max_reported_cost_usd":
                 if type(value) not in {int, float} or not 0 < value <= 10000:
                     raise UserError("max_reported_cost_usd must be a positive finite number <= 10000.")

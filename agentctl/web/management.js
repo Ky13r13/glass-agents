@@ -15,6 +15,8 @@ async function reviewedRequest(route, spec) {
     infoRow(block, 'Configured writes', role.write.length ? role.write.join(', ') : 'Read-only');
     infoRow(block, 'Context destination', [role.provider, role.model, role.endpoint].filter(Boolean).join(' · '));
     if (role.executable) infoRow(block, 'Executable', role.executable);
+    infoRow(block, 'Shell', role.shell);
+    infoRow(block, 'Web research', role.web);
     infoRow(block, 'Project commands', role.tools.join(', ') || 'None');
     infoRow(block, 'MCP servers', [...new Set([...role.servers, ...role.runtime_integrations])].join(', ') || 'None detected');
     content.append(block);

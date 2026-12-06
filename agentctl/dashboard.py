@@ -20,7 +20,7 @@ from . import __version__
 from .access_review import review as describe_access, fingerprint
 from .adapters import connection_info, event_summary, process_connections, provider_argv
 from .common import (Store, UserError, executable_setting, load_config, lock, new_id, now, read_text, run_command,
-                     safe_terminal, save_user_settings, state_dir, user_config_dir, user_config_path, write_json)
+                     safe_terminal, save_user_settings, state_dir, user_config_dir, user_config_path, user_setting, write_json)
 from .skills import read_skill
 from .dashboard_teams import agent_file, preview_swarm_example, read_team_config, save_swarm_example, save_team, team_state
 from .draft_session import DraftSession
@@ -65,7 +65,7 @@ class Dashboard:
         self.verify_thread = None
         self.settings_path = state_dir(self.root) / "dashboard-settings.json"
         self.jobs_path = state_dir(self.root) / "dashboard-jobs.json"
-        self.settings = {key: self.cfg[key] for key in ("codex_bin", "opencode_bin", "local_model")}
+        self.settings = {key: self.cfg[key] for key in ("codex_bin", "opencode_bin", "local_model", "web_research")}
         self.jobs = []
         self.lease = None
         if self.settings_path.exists() and not demo:
@@ -382,6 +382,8 @@ class Dashboard:
                 raise UserError("Wait for active tasks to finish before changing connections.")
             changes = {key: executable_setting(key, bounded_text(supplied[key], key, 1000))
                        for key in ("codex_bin", "opencode_bin") if key in supplied}
+            if "web_research" in supplied:
+                changes["web_research"] = user_setting("web_research", supplied["web_research"])
             if "local_model" in supplied:
                 changes["local_model"] = bounded_text(supplied["local_model"], "Local model", 200, empty=True)
             # Saved per user, outside the project, so a repository cannot choose what Glass runs.

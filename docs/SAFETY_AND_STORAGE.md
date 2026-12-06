@@ -9,7 +9,7 @@ Check the resolved project path under **Connections → Storage** before launchi
 | Runtime | Read and execution boundaries |
 | --- | --- |
 | Direct Ollama (`local`) | A standalone direct run receives a prepared text packet and has no file or command tools. The packet can include selected source excerpts, project guidance, and any handoff text you supply. Your configured Ollama server receives the packet. |
-| Claude Agent SDK | Glass disables Claude's built-in tools for managed agents. Glass's own read tools allow scanned project text and specific project handoff files. Its write tool enforces the agent's configured write scope. Assigned project commands, MCP servers, and delegates add their own access. |
+| Claude Agent SDK | Managed Claude can use the provider’s WebSearch and WebFetch when hosted web research is on. Queries and URLs go to the research provider. Shell commands require assigned project tools. Glass's own read tools allow scanned project text and specific project handoff files. Its write tool enforces the agent's configured write scope. Assigned project commands, MCP servers, and delegates add their own access. |
 | Codex and Codex + Ollama | Glass passes a sandbox mode to the installed Codex CLI. Codex controls the actual read, write, and network boundary. **Read-only** describes write access. A relative write scope can also be audited after a run, which cannot prevent or undo an out-of-scope read or write. |
 | OpenCode | OpenCode's own permissions and settings control its tools. Glass treats it as a writer for scheduling and does not enforce a provider read boundary. |
 

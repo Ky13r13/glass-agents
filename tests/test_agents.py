@@ -206,6 +206,20 @@ class ManagedAgents(RuntimeWorkspace):
         state=self.run_async(self.make_runtime(config=config).run())
         self.assertEqual(state["status"],"limit_reached");self.assertEqual(state["agent_calls"],1)
 
+    def test_default_feedback_can_finish_beyond_old_count_limits(self):
+        async def driver(runtime, actor, prompt, stack, reviewer):
+            if reviewer:
+                decision = "accept" if runtime.state["iteration"] == 7 else "revise"
+                return {"decision": decision, "feedback": "Checked."}
+            for _ in range(7):
+                await runtime.tool(actor, "list_files", {})
+            return {"summary": "Inspected.", "artifacts": []}
+
+        runtime = self.make_runtime(driver)
+        state = self.run_async(runtime.run())
+        self.assertEqual(state["status"], "accepted")
+        self.assertEqual((state["iteration"], state["agent_calls"], state["tool_calls"]), (7, 14, 49))
+
     def test_tool_budget_and_unauthorized_peer_are_enforced(self):
         config=starter_config();config["workflows"]["default"]["max_tool_calls"]=1
         rt=self.make_runtime(config=config)
@@ -583,11 +597,27 @@ class SDKBridge(RuntimeWorkspace):
         with patch.dict(sys.modules,{"claude_agent_sdk":module}):
             result=self.run_async(sdk_call(rt,"worker","Inspect",("worker",),{"type":"object"}))
         self.assertEqual(result["summary"],"SDK result")
-        self.assertEqual(seen["options"].tools,[])
+        self.assertIsNone(getattr(seen["options"], "max_turns", None))
+        self.assertEqual(seen["options"].tools, ["WebSearch", "WebFetch"])
+        self.assertTrue(set(seen["options"].tools).issubset(seen["options"].allowed_tools))
         self.assertEqual(seen["options"].setting_sources,[])
         self.assertTrue(seen["options"].strict_mcp_config)
         self.assertEqual(rt.state["usage"]["input_tokens"],17)
         self.assertEqual(rt.state["reported_cost_usd"],.03)
+
+    def test_web_research_off_omits_tools_and_denies_their_use(self):
+        async def behavior(client):
+            opts = client.options
+            self.assertEqual(opts.tools, [])
+            before = opts.hooks["PreToolUse"][0].hooks[0]
+            for name in ("WebFetch", "WebSearch"):
+                self.assertNotIn(name, opts.allowed_tools)
+                decision = await before({"tool_name": name}, None, None)
+                self.assertEqual(decision["hookSpecificOutput"]["permissionDecision"], "deny")
+        rt = self.make_runtime(driver=None)
+        rt.cfg["web_research"] = "off"
+        with patch.dict(sys.modules, {"claude_agent_sdk": fake_sdk(behavior)}):
+            self.run_async(sdk_call(rt, "worker", "Inspect", ("worker",), {"type": "object"}))
 
     def test_bridge_rejects_reported_errors_even_with_success_subtype(self):
         module=fake_sdk()

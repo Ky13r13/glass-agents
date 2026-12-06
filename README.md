@@ -28,6 +28,8 @@ The dashboard runs at **http://127.0.0.1:8765**. Glass prints a **single-use lin
 
 **Connections → Storage** shows the active install, settings, and project log paths, with **Uninstall Glass** for installer-managed copies. [Safety, storage, and uninstall](docs/SAFETY_AND_STORAGE.md)
 
+Hosted Codex and managed Claude can research the public web. In **Connections → Cloud-hosted models**, use **Live web research for Codex and Claude** to switch it on or off. The default is on. For general terminal work, select Codex or OpenCode in **Teams → Agent settings**. Managed Claude runs the project commands assigned to its role. **Review access** lists each role’s shell, commands, and web tools before launch.
+
 Open **Docs** in the dashboard for the offline Windows and Linux guides, agent workflows, and the access-verification checklist.
 
 In **Teams**, describe a project, choose **Draft with** (Codex, Claude Code, or Ollama), and click **Draft team**. Use **Load models** to choose a model by name. The planner uses bundled drafting guidance, matching skills and configured project tools to propose assignments for each delegate. Choose the runtimes the planner is allowed to put on the team separately. Glass shows the drafting stage, elapsed time, and the last provider activity. Choose **Start a new project** to include scaffolding in the approved run. Review the draft, save it, then click **Launch team**. Follow exchanges in the communication map and open **Results** for the output.
@@ -45,6 +47,8 @@ Each task has live reported activity, configured provider/MCP metadata, sampled 
 Read-only Codex tasks can overlap, up to the configured worker limit. Writers and all OpenCode jobs run exclusively in the workspace. OpenCode uses its own tool permissions; it does not acquire the Codex OS sandbox. No auto-approval/bypass flags are added. Headless tool approval requests may fail or reach the configured timeout; use the CLI's own interactive terminal for approval conversations.
 
 Optional backtesting, BOM audit, client report, and quote workflows live in [presets/](presets/README.md). Copy a preset into your project to use or customize its team. Each run writes its deliverables under `deliverables/<preset>/<run-id>/`. For built-in writing workflows, use `--write-scope` to set the paths the writer may change.
+
+New managed workflows have no Glass count limit on turns, tool calls, agent calls, or feedback iterations. The default workflow deadline is one hour and the reported-cost threshold is $10. Set explicit limits per workflow in `.agentctl/agents.json`.
 
 ## Add agents to any project
 

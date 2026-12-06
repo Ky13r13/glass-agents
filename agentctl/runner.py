@@ -15,7 +15,7 @@ from .context import build_packet, packet_summary
 from .local import Ollama
 from .processes import managed_process, pipe_chunks
 from .project import changed_since, guidance_sources, in_scope, redact, snapshot
-from .adapters import opencode_command, provider_argv
+from .adapters import codex_search_mode, opencode_command, provider_argv
 
 
 def stream_process(argv, cwd, input_path, folder, timeout, consume, stop=None, env=None, on_start=None,
@@ -117,7 +117,7 @@ def opencode_mcp_env(bridge, timeout):
 def codex_command(cfg, root, output_path, permission, model=None, backend="codex", output_schema=None, mcp_bridge=None,
                   tool_timeout=None):
     cmd = [*provider_argv(cfg, "codex"), "--ask-for-approval", "never", "exec", "--json", "--color", "never",
-           "--sandbox", permission, "-c", "features.multi_agent=false", "--cd", str(root),
+           "--sandbox", permission, "-c", "features.multi_agent=false", "-c", codex_search_mode(cfg, backend), "--cd", str(root),
            "--output-last-message", str(output_path)]
     if mcp_bridge:
         cmd += codex_mcp_args(mcp_bridge, tool_timeout or cfg["timeout_seconds"])

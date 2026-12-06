@@ -53,6 +53,10 @@ Feedback reviewers and swarm critics assess maintainability alongside correctnes
 
 Use systemd user timers or Windows Task Scheduler to schedule explicit Glass CLI commands. Previously registered Glass jobs retain their compatibility runner and uninstall cleanup. Use **Teams → Swarm** or explicitly name the workflow in `agents run --workflow NAME` to launch a swarm. A project without a saved swarm can preview and save an example in the Swarm dialog before launching it.
 
+Use `agentctl settings --web-research on` or `off` to control provider web tools for hosted Codex and managed Claude. The user-level default is `on`. Hosted Codex requests live search, and managed Claude receives WebSearch and WebFetch. The setting applies to task runs and swarm roles. Previously registered Glass scheduler jobs keep hosted web tools disabled under their original approval. OpenCode uses its own tool permissions. Glass disables native web search on the Codex + Ollama route and supplies no native web tools to direct Ollama. External tools you assign separately have their own access.
+
+For general shell commands use a Codex or OpenCode role. To let a managed Claude role run a specific CLI command, define a project tool in `.agentctl/agents.json`, assign it under **Teams → Agent settings → Project tools**, save, and approve the command. For example, in a Python project a tool named `tests` can have the definition `{"argv": ["python3", "-m", "unittest", "discover", "-s", "tests"]}`. The agent can then invoke `project_tests`.
+
 Set an experimental local default with `agentctl settings --local-model MODEL_ID`. An empty string restores the project default.
 
 Managed `agents run`, `agents ask`, and Claude SDK `start`/`context` initialize the project during preparation when valid agent definitions are already present. Use `agents init` to create starter definitions for a new CLI project.
@@ -102,6 +106,8 @@ The local packet allowance + output allowance + 512 must fit the configured loca
 ## Workflow prerequisites
 
 Single and feedback workflows can declare an ordered `prerequisites` array of distinct read-only agents. The controller runs them once before the lead, passes their findings to the lead, and stops if a prerequisite fails. Feedback reviewers also receive the findings.
+
+Omit `max_iterations`, `max_agent_calls`, `max_tool_calls`, or `max_turns_per_agent` (or set the field to `null`) for no Glass count cap. A positive integer restores a finite cap. Existing saved numeric limits still apply. The default workflow has a 3,600-second deadline, a delegation depth of 3, and a $10 reported-cost threshold. Swarm rounds, individual command timeouts, and provider limits apply separately.
 
 `reserve_agents` makes configured specialists available to the lead of a single or feedback workflow. The lead invokes them on demand through `call_agent`. Peer assignments have a 1,200-character limit, and reserve calls use the workflow's regular budget and write-scope checks.
 

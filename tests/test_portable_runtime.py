@@ -340,6 +340,7 @@ class ClaudeSDKClient:
             self.assertEqual(tasks.run_job(path, "stale"), 1)
             run.assert_not_called()
             self.assertEqual(tasks.run_job(path, tasks.job_digest(job)), 0)
+            self.assertEqual(run.call_args.args[1]["web_research"], "off")
             config["agents"]["worker"]["instructions"] = "Changed after approval."
             write_json(project / ".agentctl/agents.json", config)
             self.assertEqual(tasks.run_job(path, tasks.job_digest(job)), 1)

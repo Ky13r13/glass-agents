@@ -206,7 +206,7 @@ class ToolSession:
         if name not in definitions:
             return {"ok": False, "error": f"Tool {name} is not assigned to {self.actor}."}
         self.calls += 1
-        if self.calls > self.limit:
+        if self.limit is not None and self.calls > self.limit:
             return {"ok": False, "error": f"{self.actor} reached its limit of {self.limit} Glass tool calls for this invocation. "
                                           "Finish with your final response."}
         token = CALL_CHAIN.set(self.chain)

@@ -108,6 +108,39 @@ class BaseWorkspace(unittest.TestCase):
 
 
 class Workspace(BaseWorkspace):
+    def test_research_setting_controls_hosted_codex_and_preserves_sandbox(self):
+        from agentctl.runner import codex_command
+        for setting in ("on", "off"):
+            rc, output, err = self.cli("settings", "--web-research", setting)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(output)["web_research"], setting)
+            cfg = load_config(self.root)
+            for backend in ("codex", "codex-local"):
+                argv = codex_command(cfg, self.root, self.base / "answer", "read-only", backend=backend)
+                expected = "live" if backend == "codex" and setting == "on" else "disabled"
+                self.assertIn(f'web_search="{expected}"', argv)
+                self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+        with (self.root / ".agentctl/config.toml").open("a") as project:
+            project.write('\nweb_research = "on"\n')
+        with self.assertRaisesRegex(UserError, "web_research"):
+            load_config(self.root)
+
+    def test_packets_describe_native_shell_and_managed_local_operations(self):
+        for backend, contract, expected in (
+            ("codex", None, "Codex shell under the selected sandbox"),
+            ("opencode", None, "OpenCode shell under its configured permissions"),
+            ("local", None, "no direct shell or file access"),
+            ("local", "Choose a project command or final.", "Request assigned Glass operations"),
+        ):
+            with self.subTest(backend=backend, managed=bool(contract)):
+                run = prepare_run(self.root, self.cfg, "Inspect CSV", backend,
+                                  "workspace-write" if backend == "opencode" else "read-only",
+                                  managed_contract=contract)
+                packet = (Path(run["folder"]) / "PACKET.md").read_text()
+                self.assertIn(expected, packet)
+                if backend == "codex":
+                    self.assertIn("Live web search", packet)
+
     def test_init_preserves_existing_guidance_and_is_idempotent(self):
         guide = self.root / "AGENTS.md"
         guide.write_text("User's exact guidance.\n")

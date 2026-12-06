@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import shutil
 
-from .adapters import connection_info
+from .adapters import connection_info, runtime_access
 from .agent_config import workflow_members
 from .common import UserError, digest
 from .dashboard_teams import read_team_config
@@ -72,7 +72,8 @@ def role(root, cfg, name, backend, model, scope, tools, servers):
            "claude-sdk": "claude_cli_path"}.get(backend)
     executable = cfg.get(key)
     resolved = (shutil.which(executable) or executable) if executable else None
-    return {"name": name, "backend": backend, "read": BOUNDARIES[backend], "write": scope,
+    shell, research = runtime_access(cfg, backend)
+    return {"name": name, "backend": backend, "shell": shell, "web": research, "read": BOUNDARIES[backend], "write": scope,
             "provider": redact(str(connection["provider"])), "model": redact(str(connection["model"])),
             "endpoint": redact(connection["endpoint"]) if connection["endpoint"] else None,
             "executable": resolved, "tools": tools, "servers": servers,

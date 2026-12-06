@@ -13,6 +13,29 @@ from urllib.parse import urlsplit, urlunsplit
 from .common import UserError, run_command
 
 
+def hosted_research(cfg, backend):
+    return backend in {"codex", "claude-sdk"} and cfg.get("web_research", "on") == "on"
+
+
+def codex_search_mode(cfg, backend):
+    return 'web_search="live"' if hosted_research(cfg, backend) else 'web_search="disabled"'
+
+
+def runtime_access(cfg, backend):
+    if backend == "opencode":
+        return "OpenCode shell under its configured permissions.", "OpenCode controls websearch and webfetch."
+    if backend == "local":
+        return "No direct shell.", "No native web tools."
+    if backend == "claude-sdk":
+        shell = "CLI commands run through assigned project tools."
+        web = "WebSearch and WebFetch"
+    else:
+        shell = "Codex shell under the selected sandbox."
+        web = "Live web search"
+    research = web if hosted_research(cfg, backend) else "Native web research disabled."
+    return shell, research
+
+
 def provider_argv(cfg, backend):
     if cfg.get("_demo_script"):
         return [sys.executable, "-X", "utf8", cfg["_demo_script"]]

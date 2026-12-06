@@ -291,6 +291,8 @@ Optional external MCP definitions can be placed in mcp_servers. Assign server na
 
 Each workflow defines max_iterations, max_agent_calls, max_tool_calls, max_depth, timeout_seconds, max_turns_per_agent and max_reported_cost_usd.
 
+Omit `max_iterations`, `max_agent_calls`, `max_tool_calls`, or `max_turns_per_agent` (or set the field to `null`) for no Glass count cap. A positive integer restores a finite cap. Existing saved numeric limits still apply. The default workflow has a 3,600-second deadline, a delegation depth of 3, and a $10 reported-cost threshold. Swarm rounds, individual command timeouts, and provider limits apply separately.
+
 - Each delegation consumes a managed agent call. Each peer request consumes a managed tool call. `max_turns_per_agent` bounds the number of native provider launches for one managed invocation under the turn protocol (including its final response), and the number of Glass tool calls in one MCP session. CLI-internal tool use stays under the CLI's own policies.
 - Reported cost is a client estimate, can overshoot on a call, and can be unavailable for native peers. Missing usage/cost is unreported rather than zero.
 - SDK custom file tools enforce paths/scopes. Registered commands and MCP servers are trusted capabilities running under their host/runtime permissions. This wrapper is not a general OS sandbox.

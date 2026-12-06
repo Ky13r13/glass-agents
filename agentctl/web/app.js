@@ -704,6 +704,17 @@ function renderConnections(force = false) {
   infoRow(managed, 'Claude SDK', state.managed && state.managed.sdk_installed ? 'Installed' : 'Not installed (pip install ".[agents]")');
   infoRow(managed, 'Definitions', state.managed && state.managed.configured ? '.agentctl/agents.json' : 'Run agentctl agents init');
   infoRow(managed, 'Workflows', ((state.managed && state.managed.workflows) || []).join(', ') || 'None');
+  const researchLabel = node('label');
+  const research = node('input'); research.type = 'checkbox';
+  research.checked = state.settings.web_research === 'on'; research.disabled = state.demo;
+  researchLabel.append(research, ' Live web research for Codex and Claude');
+  research.addEventListener('change', async () => {
+    research.disabled = true;
+    try { await api('/api/settings', {web_research: research.checked ? 'on' : 'off'}); await refresh(); }
+    catch (error) { research.checked = state.settings.web_research === 'on'; toast(error.message); }
+    finally { research.disabled = state.demo; }
+  });
+  managed.append(researchLabel);
   grid.append(managed);
   root.append(node('h2', '', 'Cloud-hosted models'), grid);
   const local = node('section', 'panel connection-card');

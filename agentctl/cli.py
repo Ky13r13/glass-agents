@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from . import __version__
+from .adapters import codex_search_mode
 from .agent_config import run_succeeded
 from .common import Store, UserError, load_config, lock, now, project_root, read_text, require_init, safe_terminal, state_dir
 from .context import packet_summary
@@ -32,11 +33,12 @@ def parser():
     scan = sub.add_parser("inspect", help="Inspect project files and recommend helpers without model calls.")
     scan.add_argument("--json", action="store_true")
     sub.add_parser("doctor", help="Report hardware, Codex, and Ollama diagnostics.")
-    st = sub.add_parser("settings", help="Show or set user-level executable paths and the local model default.")
+    st = sub.add_parser("settings", help="Configure runtime paths, the local model, and hosted web research.")
     st.add_argument("--codex-bin", help="Codex command name on PATH, or an absolute path.")
     st.add_argument("--opencode-bin", help="OpenCode command name on PATH, or an absolute path.")
     st.add_argument("--claude-cli-path", help="Claude Code CLI absolute path for the Claude Agent SDK. Use '' to clear.")
     st.add_argument("--local-model", help="Default experimental Ollama model ID. An empty value restores the project default.")
+    st.add_argument("--web-research", choices=("on", "off"), help="Use live web tools for hosted Codex and managed Claude runs (default: on).")
     for name in ["start", "context"]:
         s = sub.add_parser(name, help="Start a task." if name == "start" else "Prepare a context packet without calling a model.")
         s.add_argument("goal")
@@ -94,7 +96,8 @@ def interactive(root, cfg, record):
     if record["backend"] != "codex":
         raise UserError("Interactive mode currently supports hosted Codex only.")
     prompt = f"Read {record['folder']}/PACKET.md and carry out the task it describes. Do not launch nested agents."
-    cmd = [cfg["codex_bin"], "--cd", str(root), "--sandbox", record["permission"], "-c", "features.multi_agent=false"]
+    cmd = [cfg["codex_bin"], "--cd", str(root), "--sandbox", record["permission"], "-c", "features.multi_agent=false",
+           "-c", codex_search_mode(cfg, "codex")]
     if record.get("model"):
         cmd += ["--model", record["model"]]
     cmd += [prompt]
@@ -132,11 +135,13 @@ def dispatch(args):
         # Needs no project, so it still works when a project config is being migrated.
         from .common import DEFAULTS, load_user_config, save_user_settings, user_config_path
         updates = {key: value for key, value in (("codex_bin", args.codex_bin), ("opencode_bin", args.opencode_bin),
-                                                 ("claude_cli_path", args.claude_cli_path), ("local_model", args.local_model)) if value is not None}
+                                                 ("claude_cli_path", args.claude_cli_path), ("local_model", args.local_model),
+                                                 ("web_research", args.web_research)) if value is not None}
         values = save_user_settings(updates) if updates else load_user_config()
         print_json({"path": str(user_config_path()),
                     "codex_bin": values.get("codex_bin", DEFAULTS["codex_bin"]),
                     "opencode_bin": values.get("opencode_bin", DEFAULTS["opencode_bin"]),
+                    "web_research": values.get("web_research", "on"),
                     "local_model": values.get("local_model"), "claude_cli_path": values.get("claude_cli_path")})
         return 0
     if args.command == "dashboard":

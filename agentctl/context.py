@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .adapters import runtime_access
 from .common import UserError, digest, now, read_text, state_dir, tokens, write_json, write_text
 from .project import goal_symbol_spans, guidance_sources, inventory, rank_files, redact, terms
 
@@ -79,12 +80,19 @@ def build_packet(root, cfg, goal, run_dir, backend="codex", includes=(), carry="
         body += ("Use Glass for assigned peer interactions. Never launch nested agents yourself.\n"
                  "\n## Managed role and response contract\n" + redact(managed_contract) + "\n")
     if local:
-        body += "\nYou are a read-only analyst without tools. Do not claim to read files outside these excerpts, execute commands, or edit files.\n"
+        body += "\nYou have no direct shell or file access. Use the supplied evidence."
+        if managed_contract:
+            body += " Request assigned Glass operations through the response contract."
+        body += "\n"
         for g in guides:
             body += f"\n## Applicable guidance: {g['path']}\n{redact(g['text'])}\n"
     else:
         body += "\nThe selected CLI discovers its own standard global/root guidance; it is not duplicated here. "
         body += "Open relevant source, nested instructions, and tests as needed.\n"
+    if backend in {"codex", "codex-local", "opencode"}:
+        shell, research = runtime_access(cfg, backend)
+        body += f"Command access: {shell} Web tools: {research}\n"
+        body += "Use available runtime tools for the task. For web research, use public search terms, keep private project text out of queries and URLs, and cite sources you consulted. Report actual tool errors.\n"
     body += "\n## Observed working tree\n" + redact(scan["git"]["status"][:2400] or "Clean according to Git.") + "\n"
     if carry:
         body += "\n## Continuation handoff (check against current files)\n" + redact(carry[:7000]) + "\n"

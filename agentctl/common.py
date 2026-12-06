@@ -176,6 +176,8 @@ def state_dir(root):
 # downloaded repository could otherwise make Glass execute a script it ships.
 EXECUTABLE_KEYS = ("codex_bin", "opencode_bin", "claude_cli_path")
 
+USER_SETTING_KEYS = (*EXECUTABLE_KEYS, "local_model", "web_research")
+
 
 def user_config_dir():
     override = os.environ.get("GLASS_CONFIG_HOME")
@@ -201,6 +203,10 @@ def executable_setting(key, value):
 
 
 def user_setting(key, value):
+    if key == "web_research":
+        if value not in ("on", "off"):
+            raise UserError("Choose on or off for hosted web research.")
+        return value
     if key == "local_model":
         if not isinstance(value, str) or not value.strip() or len(value) > 200 or not value.isprintable():
             raise UserError("Choose a local model ID of at most 200 printable characters.")
@@ -216,7 +222,7 @@ def load_user_config():
         supplied = tomllib.loads(read_text(path))
     except tomllib.TOMLDecodeError as exc:
         raise UserError(f"Invalid {path}: {exc}") from exc
-    unknown = set(supplied) - {*EXECUTABLE_KEYS, "local_model"}
+    unknown = set(supplied) - set(USER_SETTING_KEYS)
     if unknown:
         raise UserError(f"Unknown keys in {path}: {', '.join(sorted(unknown))}")
     return {key: user_setting(key, value) for key, value in supplied.items()}
@@ -226,7 +232,7 @@ def save_user_settings(updates):
     """Merge settings into the user config. An empty value removes the key."""
     values = load_user_config()
     for key, value in updates.items():
-        if key not in (*EXECUTABLE_KEYS, "local_model"):
+        if key not in USER_SETTING_KEYS:
             raise UserError(f"Unknown setting: {key}")
         if value is None or (isinstance(value, str) and not value.strip()):
             values.pop(key, None)
@@ -234,7 +240,7 @@ def save_user_settings(updates):
             values[key] = user_setting(key, value)
     lines = ["# Glass user settings. Executable paths are kept here, outside projects,",
              "# so a repository cannot choose what Glass runs.", ""]
-    lines += [f"{key} = {json.dumps(values[key])}" for key in (*EXECUTABLE_KEYS, "local_model") if key in values]
+    lines += [f"{key} = {json.dumps(values[key])}" for key in USER_SETTING_KEYS if key in values]
     write_text(user_config_path(), "\n".join(lines) + "\n")
     return values
 
@@ -262,6 +268,7 @@ def load_config(root):
                 f"choose what Glass runs. Delete that line and run `agentctl settings --{key.replace('_', '-')} PATH` "
                 f"(saved in {user_config_path()}), or set it in the dashboard under Connections.")
         cfg.update(supplied)
+    cfg["web_research"] = "on"
     cfg.update(load_user_config())
     cfg.setdefault("claude_cli_path", None)
     for key, value in DEFAULTS.items():

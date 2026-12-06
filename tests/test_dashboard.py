@@ -91,6 +91,20 @@ class DashboardWorkspace(BaseWorkspace):
             time.sleep(0.025)
         self.fail("Task did not start.")
 
+    def test_web_research_setting_changes_review_for_hosted_runs_only(self):
+        manager = self.manager()
+        def access(backend):
+            return manager.access_review("/api/jobs", {"backend": backend})["roles"][0]
+        self.assertEqual(access("codex")["web"], "Live web search")
+        local = access("codex-local")
+        self.assertIn("sandbox", local["shell"])
+        self.assertIn("disabled", local["web"])
+        manager.update_settings({"web_research": "off"})
+        self.assertIn("disabled", access("codex")["web"])
+        self.assertEqual(access("codex-local"), local)
+        with self.assertRaisesRegex(UserError, "on or off"):
+            manager.update_settings({"web_research": "invalid"})
+
     def test_swarm_example_preview_and_save_do_not_launch(self):
         manager = self.manager()
         path = self.root / ".agentctl/agents.json"
@@ -376,7 +390,10 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         self.assertEqual(team_state(self.root)["agents"][0]["skills"], ["ponytail"])
         workflow = definitions["workflows"][draft["workflow"]["name"]]
         self.assertEqual(workflow["reviewer"], "role-0")
-        self.assertGreaterEqual(workflow["max_agent_calls"], 200)
+        self.assertIsNone(workflow["max_agent_calls"])
+        self.assertIsNone(workflow["max_tool_calls"])
+        self.assertIsNone(workflow["max_turns_per_agent"])
+        self.assertGreaterEqual(workflow["timeout_seconds"], 120 * 200)
 
     def test_scaffold_draft_requires_a_reviewer(self):
         from agentctl.team_draft import normalize_draft

@@ -234,6 +234,19 @@ class Sessions(RuntimeWorkspace):
             return json.loads(line) if line else {"ok": False, "error": "closed"}
         return send()
 
+    def test_default_mcp_session_accepts_calls_past_twelve(self):
+        runtime = self.make_runtime()
+        limit = runtime.workflow["max_turns_per_agent"]
+        session = ToolSession(runtime, "worker", ("worker",), self.base / "mcp", limit)
+        request = json.dumps({"op": "call", "name": "read_messages", "token": session.token})
+
+        async def scenario():
+            for _ in range(14):
+                result = await session.respond(request)
+                self.assertTrue(result["ok"], result)
+        asyncio.run(scenario())
+        self.assertEqual(runtime.state["tool_calls"], 14)
+
     def test_endpoint_requires_the_token_enforces_assignment_and_limits(self):
         config = validate_config(starter_config())
         config["agents"]["advisor"]["peers"] = ["worker"]

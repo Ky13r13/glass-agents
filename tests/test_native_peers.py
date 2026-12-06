@@ -32,12 +32,12 @@ if codex:
     assert argument("--sandbox") == "read-only"
     schema = json.loads(Path(argument("--output-schema")).read_text())
     if "Your name: reviewer\n" in contract:
-        if "Turn 1 of" in contract:
+        if "Turn 1." in contract:
             response = {"turn": {"read_skill": {"name": "python-patterns"}}}
         else:
             assert "Python Development Patterns" in contract
             response = {"turn": {"final": {"decision": "accept", "feedback": "Checked the received evidence."}}}
-    elif "Turn 1 of" in contract:
+    elif "Turn 1." in contract:
         assert "Assigned by: worker\n" in contract and "Which text should I use?" in contract
         assert packet.splitlines()[2] == "Which text should I use?"
         assert "turn" in schema["properties"]
@@ -52,7 +52,7 @@ else:
     print(json.dumps({"type": "text", "part": {"text": "Inspecting the role contract."}}))
     print(json.dumps({"type": "step_finish", "part": {"reason": "tool-calls"}}))
     print(json.dumps({"type": "step_start"}))
-    if "Turn 1 of" in contract:
+    if "Turn 1." in contract:
         response = {"turn": {"call_agent": {"agent": "advisor", "task": "Which text should I use?",
                                             "decision": {"choice": "delegate", "route": "auto",
                                                          "reason": "The advisor can choose the wording."}}}}
@@ -129,6 +129,23 @@ class NativePeers(RuntimeWorkspace):
         self.assertIn("Checked", str(result))
         evidence, = runtime.state["tool_results"].values()
         self.assertEqual((evidence["actor"], evidence["tool"], evidence["exit_code"]), ("advisor", "check", 0))
+
+    def test_default_native_turns_continue_past_twelve(self):
+        config = starter_config()
+        config["agents"]["worker"].update(backend="codex", tool_transport="turns")
+        rt = self.make_runtime(driver=None, config=config)
+        answer = self.base / "answer.json"
+
+        async def turn(runtime, actor, goal, contract, schema, number, call_id):
+            action = ({"final": {"summary": "Finished", "artifacts": []}} if number == 14
+                      else {"list_agents": {}})
+            write_json(answer, {"turn": action})
+            return answer
+
+        with patch("agentctl.native_peer.run_turn", side_effect=turn) as run:
+            result = asyncio.run(rt.call_agent("worker", "Inspect"))
+        self.assertEqual(run.call_count, 14)
+        self.assertEqual(result["summary"], "Finished")
 
     def test_invalid_actions_and_exhausted_turns_have_no_peer_side_effects(self):
         config = starter_config()

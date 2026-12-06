@@ -69,7 +69,11 @@ def task_request(ident, action):
 
 
 def schedule_access(root, agent, cfg=None):
-    return fingerprint(review(root, cfg or load_config(root), {"backend": "claude-sdk", "agent": agent}))
+    # Existing OS tasks approved the original access summary, before hosted research existed.
+    plan = review(root, cfg or load_config(root), {"backend": "claude-sdk", "agent": agent})
+    for role in plan["roles"]:
+        del role["shell"], role["web"]
+    return fingerprint(plan)
 
 
 def run_job(path, expected_job):
@@ -92,7 +96,7 @@ def run_job(path, expected_job):
         if not root.is_dir() or root.resolve() != root or task_id(path.parent, root, job["agent"]) != ident:
             raise UserError("The scheduled project folder changed. Review the project path in your OS scheduler.")
         with lock(state_dir(root) / "operation.lock"):
-            cfg = load_config(root)
+            cfg = dict(load_config(root), web_research="off")
             access = schedule_access(root, job["agent"], cfg)
             if job.get("access") != access:
                 raise UserError("Scheduled access changed. Review the agent and migrate this task to your OS scheduler.")
