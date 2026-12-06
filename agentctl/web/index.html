@@ -12,7 +12,6 @@
   <script defer src="/portraits.js"></script>
   <script defer src="/app.js"></script>
   <script defer src="/management.js"></script>
-  <script defer src="/schedules.js"></script>
   <script defer src="/teams.js"></script>
 </head>
 <body>
@@ -95,7 +94,7 @@
   </section>
   <section id="view-teams" class="view" hidden>
     <h1 class="page-title">Teams</h1>
-    <button type="button" class="button secondary" id="schedule-overview" hidden>Schedules</button>
+    <button type="button" class="button secondary" id="open-swarm">Swarm</button>
     <p id="team-status" role="status" class="muted"></p>
     <button type="button" class="button secondary" id="team-reload" hidden>Reload</button>
     <section id="team-progress" class="draft-progress" aria-label="Team draft progress" hidden>
@@ -124,13 +123,13 @@
             <summary>Draft a new team</summary>
             <div class="team-brief-options">
               <label class="field">Task type<select id="team-draft-mode"><option value="scaffold">Start a new project</option><option value="build">Change an existing project</option><option value="read-only">Read-only analysis</option></select></label>
-              <label class="field">Draft with<select id="team-draft-provider"><option value="codex">Codex</option><option value="claude-sdk">Claude Code</option><option value="local">Ollama</option></select></label>
+              <label class="field">Draft with<select id="team-draft-provider"><optgroup label="Cloud-hosted models"><option value="codex">Codex</option><option value="claude-sdk">Claude Code</option></optgroup><optgroup label="Local models (experimental)"><option value="local">Ollama</option></optgroup></select></label>
               <div class="field"><label for="team-draft-model">Draft model</label><select id="team-draft-model"><option value="">Runtime default</option></select><button id="team-draft-model-load" class="button small secondary" type="button">Load models</button><small id="team-draft-model-status" role="status"></small></div>
               <fieldset id="team-draft-backends">
                 <legend>Runtimes the team can use</legend>
                 <label><input type="checkbox" value="codex" checked> Codex</label>
                 <label><input type="checkbox" value="claude-sdk"> Claude</label>
-                <label><input type="checkbox" value="local"> Ollama</label>
+                <label><input type="checkbox" value="local"> Ollama (local, experimental)</label>
               </fieldset>
               <button type="button" class="button secondary" id="team-draft">Draft team</button>
             </div>
@@ -157,12 +156,15 @@
             <div id="team-editor" hidden>
               <div class="form-grid">
                 <label class="field">Name<input id="team-agent-name" maxlength="40"></label>
-                <label class="field">Runtime<select id="team-backend"><option value="claude-sdk">Claude</option><option value="codex">Codex</option><option value="local">Ollama</option><option value="opencode">OpenCode</option><option value="codex-local">Codex + Ollama</option></select></label>
+                <label class="field">Runtime<select id="team-backend"><optgroup label="Cloud-hosted models"><option value="claude-sdk">Claude</option><option value="codex">Codex</option><option value="opencode">OpenCode</option></optgroup><optgroup label="Local models (experimental)"><option value="local">Ollama</option><option value="codex-local">Codex + Ollama</option></optgroup></select></label>
               </div>
               <label class="field">Instructions<textarea id="team-instructions" maxlength="12000" rows="4"></textarea></label>
               <details class="role-resources"><summary>Skills <span id="team-skills-count"></span></summary>
                 <label class="field">Find a skill<input type="search" id="team-skill-search" placeholder="Name or description"></label>
+                <label><input type="checkbox" id="team-skills-assigned"> Assigned only</label>
+                <small id="skill-results" role="status"></small>
                 <div id="team-skills" class="team-peers"></div>
+                <button type="button" id="skill-more" class="button secondary small" hidden>Show more</button>
               </details>
               <div class="form-grid">
                 <div class="field"><label for="team-model">Model</label><select id="team-model"><option value="">Runtime default</option></select><button id="team-model-load" class="button small secondary" type="button">Load models</button><small id="team-model-status" role="status"></small></div>
@@ -173,7 +175,6 @@
               <div class="team-actions">
                 <button type="button" class="button secondary small" id="team-copy" disabled>Duplicate</button>
                 <button type="button" class="button secondary small" id="team-export">Export agent</button>
-                <button type="button" class="button secondary small" id="team-schedule" hidden>Schedule task</button>
                 <button type="button" class="button danger small" id="team-remove">Remove from team</button>
               </div>
             </div>
@@ -200,12 +201,30 @@
   </section>
   <!-- GLASS_DOCS -->
 </main>
+<dialog id="swarm-dialog" aria-labelledby="swarm-title">
+  <form id="swarm-form">
+    <div class="modal-heading"><h2 id="swarm-title">Swarm</h2><button type="button" class="icon-button" data-close="swarm-dialog" aria-label="Close">×</button></div>
+    <p>Compare research approaches or code changes in separate Git worktrees using the candidates, critics and checks from a saved swarm workflow.</p>
+    <div id="swarm-empty" hidden>
+      <button type="button" id="swarm-example" class="button secondary">Use example configuration</button>
+      <div id="swarm-preview" hidden>
+        <h3>Example configuration</h3>
+        <div id="swarm-preview-details"></div>
+        <button type="button" id="swarm-example-save" class="button secondary">Save example</button>
+      </div>
+    </div>
+    <label class="field">Swarm workflow<select id="swarm-workflow" required></select></label>
+    <p id="swarm-settings" class="form-note"></p>
+    <label class="field">Research question or testing goal<textarea id="swarm-goal" maxlength="12000" required></textarea></label>
+    <div class="modal-footer"><button class="button primary" id="swarm-submit">Launch swarm</button></div>
+  </form>
+</dialog>
 <dialog id="launch-dialog">
   <form id="launch-form">
     <div class="modal-heading"><h2>New agent</h2><button type="button" class="icon-button" data-close="launch-dialog" aria-label="Close">×</button></div>
     <label class="field">Task<textarea id="launch-goal" rows="4" placeholder="What should it do, and what result do you expect?" maxlength="12000" required></textarea></label>
     <div class="form-grid">
-      <label class="field">Runtime<select id="launch-backend"><option value="codex">Codex</option><option value="opencode">OpenCode</option><option value="claude-sdk">Managed agents (agents.json)</option><option value="local">Ollama analyst</option><option value="codex-local">Codex + Ollama (experimental)</option></select></label>
+      <label class="field">Runtime<select id="launch-backend"><optgroup label="Cloud-hosted models"><option value="codex">Codex</option><option value="opencode">OpenCode</option></optgroup><option value="claude-sdk">Managed agents (agents.json)</option><optgroup label="Local models (experimental)"><option value="local">Ollama analyst</option><option value="codex-local">Codex + Ollama (experimental)</option></optgroup></select></label>
       <label class="field">Access<select id="launch-permission"><option value="read-only">Read-only</option><option value="workspace-write">Can write · exclusive</option></select></label>
     </div>
     <label class="field">Workflow<select id="launch-workflow"><option value="">Single agent</option></select></label>
@@ -230,24 +249,6 @@
   </form>
 </dialog>
 <dialog id="artifact-dialog"><div class="modal-heading"><h2 id="artifact-title">Artifact</h2><button class="icon-button" data-close="artifact-dialog" aria-label="Close">×</button></div><pre id="artifact-text"></pre></dialog>
-<dialog id="schedule-dialog" aria-labelledby="schedule-title">
-  <form id="schedule-form">
-    <div class="modal-heading"><h2 id="schedule-title">Schedule task</h2><button type="button" class="icon-button" data-close="schedule-dialog" aria-label="Close">×</button></div>
-    <label class="field">Task<textarea id="schedule-goal" rows="3" maxlength="12000" required></textarea></label>
-    <label class="field">Run daily at <span class="optional">local time</span><input type="time" id="schedule-time" required></label>
-    <p class="form-note" id="schedule-access"></p>
-    <p class="form-note">Runs with the dashboard closed while your user session is active and the computer is awake.</p>
-    <p id="schedule-state" role="status"></p>
-    <p id="schedule-result" class="form-note"></p>
-    <p id="schedule-error" class="error-text" role="alert" hidden></p>
-    <div class="modal-footer">
-      <button type="button" class="button secondary" id="schedule-result-open" hidden>Open last run</button>
-      <button type="button" class="button secondary" id="schedule-pause" hidden>Pause</button>
-      <button type="button" class="button secondary" id="schedule-run" hidden>Run now</button>
-      <button class="button primary" id="schedule-save">Save schedule</button>
-    </div>
-  </form>
-</dialog>
 <dialog id="access-review-dialog" aria-labelledby="access-review-title">
   <form method="dialog">
     <div class="modal-heading"><h2 id="access-review-title">Review access</h2></div>
@@ -255,15 +256,6 @@
     <div class="modal-footer"><button class="button secondary" value="cancel">Cancel</button>
       <button class="button primary" value="approve" id="access-review-approve">Approve access</button></div>
   </form>
-</dialog>
-<dialog id="schedules-dialog" aria-labelledby="schedules-title">
-  <div class="modal-heading"><h2 id="schedules-title">Project schedules</h2>
-    <button type="button" class="icon-button" data-close="schedules-dialog" aria-label="Close">×</button></div>
-  <div id="schedules-content" role="status"></div>
-  <div class="modal-footer">
-    <button type="button" class="button secondary" id="schedules-refresh">Refresh</button>
-    <button type="button" class="button secondary" id="schedules-pause-all">Pause all</button>
-  </div>
 </dialog>
 <dialog id="retention-dialog" aria-labelledby="retention-title">
   <div class="modal-heading"><h2 id="retention-title">Run logs and retention</h2>

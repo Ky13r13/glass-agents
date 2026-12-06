@@ -14,9 +14,7 @@ bash install.sh --link --replace
 
 Then use `agentctl dashboard` from your project folder, or `agentctl dashboard --demo` from anywhere. The demo uses a temporary project with synthetic activity. Press Ctrl+C to stop the dashboard. Restart it after updating Glass to load the new UI.
 
-On Windows, double-click **Install Glass.cmd** during [one-time setup](docs/WINDOWS_SETUP.md), then open **Glass** from the Start menu. Choose a project folder in the browser. To schedule a saved agent, open **Teams → Agent library**, select the agent, and click **Schedule task**.
-
-On Linux with a systemd user session, use the same **Schedule task** controls in the dashboard. [Linux scheduling](docs/LINUX_SETUP.md#schedule-a-daily-dashboard-task)
+On Windows, double-click **Install Glass.cmd** during [one-time setup](docs/WINDOWS_SETUP.md), then open **Glass** from the Start menu. Choose a project folder in the browser.
 
 On the communication map, each agent appears as a glass droplet. Select one to follow its messages, see its current task, or address it during a live managed run.
 
@@ -30,7 +28,7 @@ The dashboard runs at **http://127.0.0.1:8765**. Glass prints a **single-use lin
 
 **Connections → Storage** shows the active install, settings, and project log paths, with **Uninstall Glass** for installer-managed copies. [Safety, storage, and uninstall](docs/SAFETY_AND_STORAGE.md)
 
-Open **Docs** in the dashboard for the offline Windows and Linux guides, agent workflows, scheduling, and the access-verification checklist.
+Open **Docs** in the dashboard for the offline Windows and Linux guides, agent workflows, and the access-verification checklist.
 
 In **Teams**, describe a project, choose **Draft with** (Codex, Claude Code, or Ollama), and click **Draft team**. Use **Load models** to choose a model by name. The planner uses bundled drafting guidance, matching skills and configured project tools to propose assignments for each delegate. Choose the runtimes the planner is allowed to put on the team separately. Glass shows the drafting stage, elapsed time, and the last provider activity. Choose **Start a new project** to include scaffolding in the approved run. Review the draft, save it, then click **Launch team**. Follow exchanges in the communication map and open **Results** for the output.
 
@@ -46,7 +44,7 @@ Each task has live reported activity, configured provider/MCP metadata, sampled 
 
 Read-only Codex tasks can overlap, up to the configured worker limit. Writers and all OpenCode jobs run exclusively in the workspace. OpenCode uses its own tool permissions; it does not acquire the Codex OS sandbox. No auto-approval/bypass flags are added. Headless tool approval requests may fail or reach the configured timeout; use the CLI's own interactive terminal for approval conversations.
 
-Choose **backtest-research** in the workflow selector to design an experiment, call your existing backtester, and review actual results. It is a role template, not a replacement trading engine or a prebuilt QTE integration. Supply your actual entry point, data and fixed evaluation protocol. See [Dashboard guide](docs/DASHBOARD.md) for the input/output contract and detailed usage.
+Optional backtesting, BOM audit, client report, and quote workflows live in [presets/](presets/README.md). Copy a preset into your project to use or customize its team. Each run writes its deliverables under `deliverables/<preset>/<run-id>/`. For built-in writing workflows, use `--write-scope` to set the paths the writer may change.
 
 ## Add agents to any project
 
@@ -77,7 +75,7 @@ agentctl -C /path/to/your/project agents ask worker "Add CSV quoting" --in src/e
 agentctl -C /path/to/your/project agents ask reviewer "Explain the import pipeline" --read-only
 ~~~
 
-Glass ships Ponytail and 328 ECC skill IDs. Find them in **Teams → Agent settings → Skills** or run `agentctl agents skills`. For example, assign `"skills": ["python-patterns", "python-testing"]` to your worker. Glass serves the instructions and bundled references on demand across managed runtimes. External tools referenced by a skill need their own installation and permissions.
+Glass ships Ponytail and 328 ECC skill IDs. Search by name or keywords, preview instructions, and filter assigned skills in **Teams → Agent settings → Skills** or run `agentctl agents skills`. For example, assign `"skills": ["python-patterns", "python-testing"]` to your worker. Glass serves the instructions and bundled references on demand across managed runtimes. External tools referenced by a skill need their own installation and permissions.
 
 325 ECC trees are bundled verbatim. The catalog labels Glass defensive editions of `security-bounty-hunter`, `security-scan`, and `web-perimeter-owasp-2025-audit`. To export a separate metadata proposal to another scaffold, see [Managed skills](docs/REFERENCE.md#managed-skills).
 
@@ -100,11 +98,14 @@ To launch this team from the dashboard, add the example's agent, tool and workfl
 
 ### Run a swarm
 
+Open **Teams → Swarm**. In a project with no saved swarm, choose **Use example configuration** to preview two Codex candidates, a read-only critic, and any required checks inherited from the default workflow. **Save example** adds them to the project. To start a run, enter a research question or testing goal, click **Launch swarm**, and review access. The example leaves the winning patch for you to apply.
+
 Several agents (Claude SDK, Codex, OpenCode) can solve the same task in parallel. Each works in its own Git worktree; read-only critics (including a local model) judge them, and feedback rounds repeat until one candidate passes the checks, is accepted and holds the lead:
 
 ~~~bash
-cp examples/agents-swarm.json /path/to/your/project/.agentctl/agents.json
-agentctl -C /path/to/your/project agents run "Fix the CSV quoting bug" --workflow converge --replicas 2
+cp -i examples/agents-swarm.json /path/to/your/project/swarm-example.json
+agentctl -C /path/to/your/project agents trust --config swarm-example.json
+agentctl -C /path/to/your/project agents run "Fix the CSV quoting bug" --config swarm-example.json --workflow converge --replicas 2
 agentctl -C /path/to/your/project agents apply RUN_ID   # apply the winner and rerun checks
 ~~~
 
@@ -242,27 +243,15 @@ Secret-path filtering and text redaction are best-effort. Inspect a packet befor
 
 For a GTX 1050 Ti, the starting profile is `qwen2.5-coder:3b-instruct-q4_K_M`, with 4096 context and one local request at a time. A 1050 Ti commonly has 4 GB VRAM, so this profile is intentionally modest; benchmark it on your machine rather than assuming full GPU placement or good autonomous-coding performance.
 
-Follow [docs/LINUX_SETUP.md](docs/LINUX_SETUP.md) for driver/runtime setup, then:
+In **Connections → Local models (experimental)**, load the installed Ollama models and save your default. To configure it from the terminal:
 
 ```bash
-agentctl doctor
-
-# Only if Ollama is not already running; leave this terminal open.
-agentctl models serve
-```
-
-In another terminal:
-
-```bash
-agentctl models setup
-agentctl models benchmark
-agentctl models status
-
-cd /path/to/your/project
+agentctl models list
+agentctl settings --local-model MODEL_ID
 agentctl start "Explain the CSV export logic and likely edge cases" --backend local
 ```
 
-`models setup` downloads the configured base model and creates `agentctl-helper:latest` with the configured context setting. `models benchmark` runs one structured code-reading smoke test and records measured generation speed. It does not certify code-editing or tool-use quality.
+Install models and start Ollama separately. See [Linux setup](docs/LINUX_SETUP.md).
 
 `--backend local` is a bounded, read-only analyst using Ollama directly. It has no shell or edit tools. It can only analyze supplied excerpts, and its output length is bounded. Hosted Codex remains the default coding agent.
 
@@ -276,7 +265,7 @@ agentctl workflow run bugfix --goal "Fix the CSV quoting bug" --dry-run
 # Inspect the configuration, then repeat without --dry-run.
 ```
 
-Nine built-in workflows cover backtesting research, bug fixes, code review, tests, documentation, release checks, client reports, BOM audits, and quote drafts. The controller runs the read-only prerequisites in order and passes their findings to the lead. Failed prerequisites stop the workflow. Client deliverables get a unique output directory.
+Five built-in workflows cover bug fixes, code review, tests, documentation, and release checks. The controller runs the read-only prerequisites in order and passes their findings to the lead. Failed prerequisites stop the workflow.
 
 For scripts that previously used `plan` or `team`, use `workflow run` for a built-in workflow. To customize one, redirect `agentctl workflow export NAME` to a JSON file and pass that path to `agents run --config`. The dashboard's Teams view can also draft and save a project workflow.
 

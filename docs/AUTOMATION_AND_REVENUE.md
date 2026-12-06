@@ -28,10 +28,11 @@ Use one project per client. Put a brief in `inputs/brief.md` containing the repo
 
 ```bash
 cd /path/to/client-project
-agentctl workflow run client-report \
-  --goal "Use inputs/brief.md; reconcile source totals, identify exceptions, and draft the weekly report" \
-  --include inputs/brief.md --dry-run
-# Inspect the plan, then repeat without --dry-run.
+mkdir -p presets
+cp /path/to/glass-agents/presets/client-report.json presets/
+agentctl agents validate --config presets/client-report.json
+agentctl agents run "Use inputs/brief.md to reconcile source totals and draft the weekly report" \
+  --config presets/client-report.json --workflow client-report --include inputs/brief.md
 ```
 
 For a robust recurring report, build these gates into its data script: required inputs exist; expected period matches; schema and units match; row counts and totals reconcile; validation failures stop the report. Missing input must produce a failure, not an invented result. These client-specific validators and data connectors are not bundled with agentctl.

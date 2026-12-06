@@ -1,19 +1,15 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import platform
 import re
 import shutil
-import subprocess
-import tempfile
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from .common import UserError, local_lock, now, run_command, write_json
+from .common import UserError, run_command
 
 
 class Ollama:
@@ -41,7 +37,7 @@ class Ollama:
             detail = exc.read(2000).decode(errors="replace")
             raise UserError(f"Ollama HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            raise UserError(f"Cannot use Ollama at {self.url}: {exc}. Run `agentctl models serve` or check your existing service.") from exc
+            raise UserError(f"Cannot use Ollama at {self.url}: {exc}. Check your Ollama service or start it with `ollama serve`.") from exc
 
     def chat(self, prompt, model=None, schema=None, output_tokens=None):
         payload = {"model": model or self.cfg["local_model"], "stream": False,
@@ -102,74 +98,4 @@ def doctor(cfg):
     except UserError as exc:
         result["ollama_error"] = str(exc)
     result["notes"].append("Hosted Codex inference does not run on your GPU. Builds, tests, and local models still consume host RAM.")
-    return result
-
-
-def serve(cfg):
-    if not shutil.which("ollama"):
-        raise UserError("Install Ollama first: https://docs.ollama.com/linux . No runtime is bundled with agentctl.")
-    api = Ollama(cfg)
-    try:
-        api.request("/api/version")
-    except UserError:
-        pass
-    else:
-        raise UserError("Ollama is already listening. Reuse it, or configure its existing service as described in docs/LINUX_SETUP.md.")
-    env = os.environ.copy()
-    env.update({"OLLAMA_HOST": api.url, "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
-                "OLLAMA_CONTEXT_LENGTH": str(cfg["local_num_ctx"]), "OLLAMA_NO_CLOUD": "1"})
-    print("Starting Ollama in the foreground on loopback. Keep this terminal open; Ctrl-C stops it.", flush=True)
-    # A foreground managed process; no detached daemon or privileged configuration changes.
-    return subprocess.call(["ollama", "serve"], env=env)
-
-
-def setup_model(cfg, base=None, model=None):
-    if not shutil.which("ollama"):
-        raise UserError("Install Ollama first; see docs/LINUX_SETUP.md.")
-    base, model = base or cfg["local_base_model"], model or cfg["local_model"]
-    for name in [base, model]:
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,200}", name) or ".." in name or "cloud" in name.lower():
-            raise UserError("Use a valid local model name without whitespace, '..', or a cloud tag.")
-    if base == model:
-        raise UserError("The tuned alias must differ from the base model name.")
-    api = Ollama(cfg)
-    api.request("/api/version")
-    env = dict(os.environ, OLLAMA_HOST=api.url)
-    with local_lock():
-        print(f"Downloading {base} (the default Q4 7B model is about 4.7 GB).", flush=True)
-        p = subprocess.run(["ollama", "pull", base], env=env, timeout=max(1800, cfg["timeout_seconds"]))
-        if p.returncode:
-            raise UserError("Model download failed; inspect Ollama's output above.")
-        with tempfile.TemporaryDirectory(prefix="agentctl-model-") as temp:
-            path = Path(temp) / "Modelfile"
-            path.write_text(f"FROM {base}\nPARAMETER num_ctx {cfg['local_num_ctx']}\nPARAMETER temperature 0\n")
-            p = subprocess.run(["ollama", "create", model, "-f", str(path)], env=env, timeout=180)
-            if p.returncode:
-                raise UserError("Could not create the local model alias.")
-    return {"model": model, "base": base, "context": cfg["local_num_ctx"], "next": "agentctl models benchmark"}
-
-
-def benchmark(cfg, model=None):
-    api = Ollama(cfg)
-    schema = {"type": "object", "properties": {"result": {"type": "integer"}, "mutation": {"type": "boolean"}},
-              "required": ["result", "mutation"], "additionalProperties": False}
-    prompt = ("Read this Python without executing it. Return only JSON with result (the printed value) and mutation "
-              "(whether the original list changed).\na = [2, 5, 8]\nb = a[:]\nb.append(11)\nprint(sum(a))")
-    with local_lock():
-        started = time.monotonic()
-        response = api.chat(prompt, model=model, schema=schema, output_tokens=200)
-        elapsed = time.monotonic() - started
-        loaded = api.request("/api/ps")
-    content = response.get("message", {}).get("content", "")
-    try:
-        answer = json.loads(content)
-    except ValueError:
-        answer = None
-    usage = api.usage(response)
-    duration = usage.get("eval_duration_ns") or 0
-    result = {"created": now(), "model": model or cfg["local_model"], "basic_analysis_passed": answer == {"result": 15, "mutation": False},
-              "answer": answer, "raw_answer": content, "seconds": round(elapsed, 3), "usage": usage,
-              "generation_tokens_per_second": round((usage["output_tokens"] or 0) / (duration / 1e9), 2) if duration else None,
-              "loaded_models": loaded.get("models", []),
-              "scope": "One structured code-reading smoke test. It does not certify coding quality, long-context recall, or tool use."}
     return result

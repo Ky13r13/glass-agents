@@ -17,7 +17,7 @@ from unittest.mock import patch
 from agentctl.cli import main
 from agentctl.common import DEFAULTS, Store, UserError, load_config, lock, write_json, write_text
 from agentctl.context import build_packet
-from agentctl.local import Ollama, benchmark
+from agentctl.local import Ollama
 from agentctl.project import guidance_sources, initialize, inventory, snapshot
 from agentctl.runner import execute_run, prepare_run, verification_state, verify
 
@@ -307,12 +307,6 @@ class LocalAPI(LocalWorkspace):
         self.assertEqual(rec["usage"]["output_tokens"], 12)
         self.assertEqual(self.requests[-1]["options"]["num_ctx"], 8192)
         self.assertNotIn("tools", self.requests[-1])
-
-    def test_benchmark_reports_measured_usage_and_limited_scope(self):
-        result = benchmark(self.cfg)
-        self.assertTrue(result["basic_analysis_passed"])
-        self.assertEqual(result["generation_tokens_per_second"], 12)
-        self.assertIn("does not certify", result["scope"])
 
     def test_remote_endpoint_rejected(self):
         with self.assertRaises(UserError):

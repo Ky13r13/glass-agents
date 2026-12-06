@@ -1,11 +1,5 @@
 # Linux / GTX 1050 Ti 4 GB
 
-## Schedule a daily dashboard task
-
-In **Teams → Agent library**, select a saved agent and click **Schedule task**. Enter a task and a local time, then save it. Use **Run now** to test the task and **Pause** or **Resume** to manage future starts. Open the last run from the same dialog.
-
-This uses your systemd user manager, so the dashboard can be closed. The Linux user manager must be active. Missed runs are skipped while the timer is inactive. If a provider CLI is outside the user manager's PATH, set its absolute path in **Connections**. The [manual timer examples](AUTOMATION_AND_REVENUE.md#optional-linux-scheduling) also remain available.
-
 ## Division of work
 
 Use hosted Codex for code changes, architecture decisions, and difficult debugging. Use a local 7B quantized model for focused source explanations and small analysis tasks. Hosted inference does not use your GPU; compilers, tests, and local models still use your machine's resources.
@@ -85,26 +79,15 @@ sudo systemctl daemon-reload
 sudo systemctl restart ollama
 ```
 
-If you prefer a foreground server and no service is listening, run `agentctl models serve`. It applies these settings to its own child process and stays in the terminal. Ctrl-C stops that server. It does not alter an existing service or install anything privileged. Avoid forcing Flash Attention on this older GPU; start with runtime defaults.
+If you prefer a foreground server and no service is listening, run `OLLAMA_NO_CLOUD=1 ollama serve`. It runs in the foreground and stays in the terminal. Ctrl-C stops that server. It does not alter an existing service or install anything privileged. Avoid forcing Flash Attention on this older GPU; start with runtime defaults.
 
 Changing `.agentctl/config.toml` cannot change the environment of an already-running Ollama service. The direct analysis API supplies `num_ctx` on each request, but service concurrency must be configured on the server.
 
-## 4. Download, measure, and inspect placement
+## 4. Select an installed model
 
-```bash
-agentctl models setup
-agentctl models benchmark
-agentctl models status
-ollama ps
-```
+Use `ollama list` to see installed models and `ollama pull MODEL_ID` to install a model. Choose the installed ID in **Connections → Local models (experimental)** or run `agentctl settings --local-model MODEL_ID`. Use `ollama ps` during a task to inspect placement.
 
-The default 3B base model is several GB on disk; reserve additional space and memory for runtime overhead. `models setup` creates the alias `agentctl-helper:latest`. It does not train or fine-tune a model.
-
-Inspect model placement with `ollama ps` and the reported VRAM allocation. CPU offloading may still work but can change latency substantially. Do not choose a larger model just because its file fits in nominal VRAM: context memory and overhead also count.
-
-The benchmark checks whether one small Python-reading question is answered as correct structured JSON and reports observed generation tokens per second. Use it to confirm the installation, then try representative project tasks. A tiny smoke test is not evidence of reliable autonomous coding.
-
-If memory is tight, reduce `local_num_ctx` to 2048 and `local_context_budget` to 700 in `.agentctl/config.toml`, then rerun `models setup` for the alias. If you need a different model, use a compatible explicit `--base` with `models setup`. The app never downloads a replacement model without a setup command.
+For recurring runs, use a [systemd user timer](AUTOMATION_AND_REVENUE.md#optional-linux-scheduling). Manage legacy Glass timers named `glass-agent-<id>.timer` with `systemctl --user`.
 
 ## 5. Use the local helper on a project
 
@@ -123,7 +106,7 @@ Only the prepared packet is sent by direct local analysis. The worker cannot bro
 | `agentctl: command not found` | Add `~/.local/bin` to PATH or call the absolute executable path. |
 | `No module named tomllib` | Use Python 3.11+. |
 | Ollama connection refused | Start the service or a foreground server, then retry. |
-| Model not found | Run `agentctl models setup` against the same Ollama server. |
+| Model not found | Choose an installed model in Connections. |
 | GPU absent or CPU inference | Check NVIDIA driver support, free VRAM, and `ollama ps`. |
 | Packet exceeds budget | Narrow the task/includes or shorten overly large instruction/handoff files. |
 | Codex process fails | Read that run's `stderr.log`; check `codex --version` and login status. |

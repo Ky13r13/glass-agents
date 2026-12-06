@@ -395,7 +395,7 @@ def load_agents(root, path=None, *, expected_digest=None):
             raise UserError("Agent configuration exceeds 512 KiB.")
         raw = read_text(target)
         if expected_digest is not None and digest(raw) != expected_digest:
-            raise UserError("Agent definitions changed. Review the agent and save its schedule again.")
+            raise UserError("Agent definitions changed. Review the current configuration before launching again.")
         return validate_config(json.loads(raw)), target
     except json.JSONDecodeError as exc:
         raise UserError(f"Invalid agent configuration JSON: {exc}") from exc
@@ -462,7 +462,7 @@ def workflow_members(config, name):
 
 
 def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=(), demo=False, carry="", extra="", parent=None, model=None, budget=None,
-                     ask=None, replicas=None, rounds=None, template=None, expected_agent_digest=None):
+                     ask=None, replicas=None, rounds=None, template=None, expected_agent_digest=None, allow_swarm=True):
     from .runner import prepare_run
     if template is not None:
         # A built-in template is Glass-owned and defines no project commands, so it needs no approval.
@@ -478,6 +478,8 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
         workflow = "agentctl-ask"
     if workflow not in config["workflows"]:
         raise UserError("Unknown feedback workflow: " + workflow)
+    if config["workflows"][workflow]["type"] == "swarm" and not allow_swarm:
+        raise UserError("Select Swarm in Teams or explicitly name the swarm workflow on the command line.")
     if replicas is not None or rounds is not None:
         spec = config["workflows"][workflow]
         if spec["type"] != "swarm":
@@ -500,6 +502,11 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
     ensure_initialized(root)
     record = prepare_run(root, cfg, goal, "claude-sdk", "workspace-write", includes=includes,
                          carry=carry, extra=extra, parent=parent, model=model, budget=budget)
+    # Freeze the per-run path once, so revisions and required checks use the same scopes.
+    if any("{run_id}" in scope for agent in config["agents"].values() for scope in agent["write_scope"]):
+        for agent in config["agents"].values():
+            agent["write_scope"] = [scope.replace("{run_id}", record["id"]) for scope in agent["write_scope"]]
+            agent["instructions"] = agent["instructions"].replace("{run_id}", record["id"])
     frozen = Path(record["folder"]) / "agents-config.json"
     from .adapters import lead_identity
     write_json(frozen, config)

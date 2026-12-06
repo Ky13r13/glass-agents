@@ -6,9 +6,9 @@ Choose **Agent library** in the team selector to create and save agents on their
 
 To continue a finished dashboard run, open it from **Runs** and send a follow-up. Glass passes the prior task and its reported result into a fresh run. Within a managed feedback run, the reviewer’s feedback carries into the next iteration. Agent definitions are reusable across runs. Provider sessions, mailboxes, and run history stay with their original runs.
 
-On Windows or Linux with a systemd user session, select a saved agent and choose **Schedule task** for a daily run. **Run now** tests the saved task, and **Pause** stops future starts. Open the last run from the same dialog. [Windows scheduling](WINDOWS_SETUP.md#4-schedule-a-daily-task) · [Linux scheduling](LINUX_SETUP.md#schedule-a-daily-dashboard-task)
+Open **Connections → Local models (experimental)** to load and save an Ollama default. In **Teams → Agent settings → Skills**, search across names and descriptions, preview instructions, or filter assigned skills. To compare candidates for research or code testing, open **Teams → Swarm**. If the project has no saved swarm, choose **Use example configuration** to preview the candidates, critic, checks, and patch settings. **Save example** adds the workflow alongside existing teams. Enter a goal and select **Launch swarm** to review access and start it. For recurring runs, schedule the CLI through your operating system.
 
-The launch and schedule dialogs show **Review access** before using the runtime. Glass checks that the reviewed configuration still applies. Providers may enforce additional settings Glass cannot inspect. Existing schedules require a one-time review and save to bind them to the new access check. Open **Teams → Schedules** for project-wide status and **Pause all**.
+The launch dialog shows **Review access** before using the runtime. Glass checks that the reviewed configuration still applies. Providers may enforce additional settings Glass cannot inspect.
 
 **History → Manage logs** shows artifact size and opens the run folder. Select finished runs to delete or choose a retention period. Before a dashboard or scheduled run starts, Glass clears expired finished runs according to the saved policy. The policy lives in the Glass user profile, outside the project.
 
@@ -138,7 +138,7 @@ Commands are split into argument arrays. Shell operators, substitutions and pipe
 
 ## Backtesting research: inputs and outputs
 
-Select **backtest-research** to reuse your existing engine through three role contracts:
+Use the [backtest-research preset](../presets/README.md) to reuse your existing engine through three role contracts:
 
 | Agent | Input | Output |
 |---|---|---|
@@ -185,7 +185,7 @@ Ask the experiment to produce a summary with this shape, filled by actual code r
 }
 ~~~
 
-This template writes only beneath a unique deliverables/backtest-research directory, audited against scanned source. It preserves the evaluator, scoring, data, splits and cost model. Commands must support keeping their outputs there; otherwise the agent should report the integration gap. It excludes final holdout evaluation from the feedback loop. A prompt is not a substitute for access controls if the research agent must be unable to read a sealed dataset.
+The preset scopes the writer to `deliverables/backtest-research/{run_id}/**`. Glass fills in the run ID before preparing the agents’ instructions and auditing their writes. It preserves the evaluator, scoring, data, splits and cost model. Commands must support keeping their outputs there; otherwise the agent should report the integration gap. It excludes final holdout evaluation from the feedback loop. A prompt is not a substitute for access controls if the research agent must be unable to read a sealed dataset.
 
 For optimization and experiment tracking, existing projects to integrate at the framework layer include [Optuna](https://optuna.readthedocs.io/en/stable/tutorial/20_recipes/009_ask_and_tell.html) and [MLflow](https://mlflow.org/docs/latest/ml/tracking/). Repeated selection from many backtests introduces selection bias; see the primary work on [backtest overfitting](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf) and the [Deflated Sharpe Ratio](https://www.davidhbailey.com/dhbpapers/deflated-sharpe.pdf).
 

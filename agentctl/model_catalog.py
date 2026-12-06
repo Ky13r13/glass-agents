@@ -52,7 +52,9 @@ def model_choices(backend, cfg, cli_path=None):
     try:
         with TemporaryDirectory(prefix="glass-models-") as folder:
             if backend in ("local", "codex-local"):
-                rows = [(row["name"], row["name"]) for row in Ollama(cfg).request("/api/tags")["models"]]
+                rows = [(row["name"], row["name"]) for row in Ollama(cfg).request("/api/tags")["models"]
+                        if not row.get("remote_model") and not row.get("remote_host")
+                        and not row["name"].endswith(("-cloud", ":cloud"))]
             elif backend == "claude-sdk":
                 rows = asyncio.run(asyncio.wait_for(claude_models(folder, cli_path), timeout=15))
             elif backend == "codex":

@@ -14,10 +14,11 @@ import unittest
 from unittest.mock import patch
 
 from agentctl.adapters import connection_info, event_summary, process_connections, public_url
+from agentctl.agent_config import starter_config, validate_config
 from agentctl.cli import dispatch, parser
 from agentctl.common import Store, UserError, lock, state_dir, write_json
 from agentctl.dashboard import Dashboard, DashboardServer, TERMINAL
-from agentctl.dashboard_teams import agent_file, team_state
+from agentctl.dashboard_teams import agent_file, preview_swarm_example, team_state
 from agentctl.runner import execute_run, prepare_run
 from test_workflows import BaseWorkspace
 
@@ -89,6 +90,81 @@ class DashboardWorkspace(BaseWorkspace):
                     return rec
             time.sleep(0.025)
         self.fail("Task did not start.")
+
+    def test_swarm_example_preview_and_save_do_not_launch(self):
+        manager = self.manager()
+        path = self.root / ".agentctl/agents.json"
+        preview = preview_swarm_example(self.root)
+        self.assertEqual(preview["checks"], {})
+        self.assertFalse(path.exists())
+        saved = manager.save_team({"revision": preview["revision"]}, swarm_example=True)
+        spec = saved["workflows"]["compare"]
+        self.assertEqual(spec["candidates"], ["swarm-minimal", "swarm-alternative"])
+        self.assertEqual(spec["critics"], ["swarm-critic"])
+        self.assertFalse(spec["apply_winner"])
+        self.assertEqual(spec["max_rounds"], 2)
+        config = json.loads(path.read_text())
+        self.assertEqual(config["agents"]["swarm-critic"]["write_scope"], [])
+        before = path.read_bytes()
+        with self.assertRaisesRegex(UserError, "changed"):
+            manager.save_team({"revision": preview["revision"]}, swarm_example=True)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(manager.jobs, [])
+
+    def test_swarm_example_preserves_existing_names_and_checks(self):
+        path = self.root / ".agentctl/agents.json"
+        config = starter_config()
+        config["agents"]["swarm-minimal"] = config["agents"]["advisor"].copy()
+        config["workflows"]["compare"] = {"type": "single", "agent": "swarm-minimal"}
+        config["tools"]["test"] = {"description": "Run tests", "argv": ["python3", "-m", "unittest"]}
+        config["workflows"]["default"]["required_checks"] = ["test"]
+        write_json(path, config)
+        before = validate_config(config)
+        preview = preview_swarm_example(self.root)
+        self.assertEqual(preview["checks"], {"test": ["python3", "-m", "unittest"]})
+        self.assertIn("swarm-minimal-2", preview["workflows"]["compare-2"]["candidates"])
+        self.manager().save_team({"revision": preview["revision"]}, swarm_example=True)
+        after = json.loads(path.read_text())
+        for section in ("agents", "workflows", "tools"):
+            for key, value in before[section].items():
+                self.assertEqual(after[section][key], value)
+        self.assertEqual(after["workflows"]["compare-2"]["required_checks"], ["test"])
+        self.assertFalse(team_state(self.root)["trust"]["trusted"])
+
+    def test_swarm_launch_requires_dedicated_action_even_when_default(self):
+        config = json.loads((Path(__file__).resolve().parents[1] / "examples/agents-swarm.json").read_text())
+        config["workflows"]["default"] = config["workflows"].pop("converge")
+        write_json(self.root / ".agentctl/agents.json", config)
+        self.approve_commands()
+        dashboard = self.manager()
+        revision = team_state(self.root)["revision"]
+        body = {"workflow": "default", "revision": revision, "goal": "Compare two test strategies"}
+        with dashboard.guard:
+            self.assertNotIn("default", dashboard.state()["managed"]["workflows"])
+            with self.assertRaisesRegex(UserError, "Select Swarm"):
+                dashboard.launch_team(body)
+            with self.assertRaisesRegex(UserError, "Select Swarm"):
+                dashboard.enqueue({"backend": "claude-sdk", "permission": "workspace-write", "goal": body["goal"]})
+            self.assertTrue(dashboard.access_review("/api/swarm", body)["roles"])
+            job = dashboard.launch_team(body, swarm=True)
+            self.assertTrue(job["swarm"])
+            dashboard.cancel(job["id"])
+            with self.assertRaisesRegex(UserError, "Select Swarm"):
+                dashboard.followup(job["id"], {"goal": "Try again"})
+        args = ("--config", ".agentctl/agents.json", "--prepare-only")
+        self.assertNotEqual(self.cli("agents", "run", "Compare tests", *args)[0], 0)
+        self.assertEqual(self.cli("agents", "run", "Compare tests", "--workflow", "default", *args)[0], 0)
+
+    def test_saved_local_model_applies_across_projects(self):
+        from agentctl.common import load_config
+        dashboard = self.manager()
+        before = dashboard.config()["codex_bin"]
+        dashboard.update_settings({"local_model": "fixture:latest"})
+        self.assertEqual(dashboard.state()["settings"]["local_model"], "fixture:latest")
+        self.assertEqual(dashboard.config()["codex_bin"], before)
+        self.assertEqual(load_config(self.base / "another project")["local_model"], "fixture:latest")
+        self.assertEqual(self.cli("settings", "--local-model", "")[0], 0)
+        self.assertNotEqual(load_config(self.root)["local_model"], "fixture:latest")
 
     def test_opencode_uses_existing_runner_records_usage_and_command(self):
         rec = prepare_run(self.root, self.cfg, "Inspect source", "opencode", "workspace-write")

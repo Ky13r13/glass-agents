@@ -319,80 +319,31 @@ class ClaudeSDKClient:
         self.assertEqual(argv[-3:-1], ["-STA", "-EncodedCommand"])
         self.assertEqual(b64decode(argv[-1]).decode("utf-16-le"), _FOLDER_DIALOG)
 
-    def test_windows_daily_schedule_registers_controls_and_checks_the_approved_revision(self):
+    def test_legacy_schedule_still_requires_approved_job_and_revision(self):
         from agentctl import scheduled_task as tasks
-        from agentctl.common import read_text, write_json
+        from agentctl.common import write_json
         from agentctl.dashboard_teams import read_team_config
 
-        project = self.root / "Project with spaces"
-        profile = self.root / "Windows profile"
-        launcher = self.root / "pythonw.exe"
-        launcher.touch()
+        project = self.root / "project"
         project.mkdir()
         initialize(project)
         initialize_agents(project)
         config, revision = read_team_config(project)
-        registered = {}
-        actions = []
-
-        def scheduler(ident, action, **fields):
-            actions.append(action)
-            if action == "save":
-                self.assertEqual(fields["exe"], str(launcher))
-                self.assertIn('-I -m agentctl.scheduled_task "', fields["arguments"])
-                self.assertNotIn("Inspect inbox", fields["arguments"])
-                self.assertEqual(fields["time"], "08:30")
-                registered.update(state="Ready", paused=fields["paused"], next_run=None)
-            if action == "pause":
-                registered.update(state="Disabled", paused=True)
-            if action == "resume":
-                registered.update(state="Ready", paused=False)
-            if action == "status":
-                return dict(registered)
-
-        with patch.dict(os.environ, {"GLASS_CONFIG_HOME": str(profile)}), \
-             patch.object(tasks, "available", return_value=True), \
-             patch.object(tasks.sys, "platform", "win32"), \
-             patch.object(tasks.sys, "executable", str(self.root / "python.exe")), \
-             patch.object(tasks, "task_request", side_effect=scheduler), \
-             patch.object(tasks, "execute_run", side_effect=lambda *args, **kwargs: dict(
-                 args[2], status="completed", loop_outcome="completed", answer_excerpt="Inbox inspected.")) as execute:
-            self.assertIsNone(tasks.schedule(project, "worker")["job"])
-            body = {"revision": revision, "goal": "Inspect inbox", "time": "08:30"}
-            scheduled = tasks.schedule(project, "worker", "save", body)["job"]
-            self.assertEqual(scheduled["goal"], body["goal"])
-            self.assertFalse(scheduled["scheduler"]["paused"])
-            def reject_registration(ident, action, **fields):
-                if action == "save":
-                    raise UserError("Registration failed")
-                return scheduler(ident, action, **fields)
-
-            with patch.object(tasks, "task_request", side_effect=reject_registration):
-                with self.assertRaisesRegex(UserError, "Registration failed"):
-                    tasks.schedule(project, "worker", "save", dict(body, goal="Replacement task"))
-            self.assertEqual(tasks.schedule(project, "worker")["job"]["goal"], body["goal"])
-            tasks.schedule(project, "worker", "run")
-            self.assertIn("run", actions)
-            self.assertTrue(tasks.schedule(project, "worker", "pause")["job"]["scheduler"]["paused"])
-            self.assertFalse(tasks.schedule(project, "worker", "resume")["job"]["scheduler"]["paused"])
-            overview = tasks.schedule_overview(project, pause_all=True)
-            self.assertEqual([job["agent"] for job in overview], ["worker"])
-            self.assertTrue(overview[0]["scheduler"]["paused"])
-            path, = (profile / "schedules").glob("*.json")
-            approved_job = tasks.job_digest(tasks.read_job(path))
-            self.assertEqual(tasks.run_job(path, "stale Windows task"), 1)
-            execute.assert_not_called()
-            self.assertEqual(tasks.run_job(path, approved_job), 0)
-            frozen = Path(execute.call_args.args[2]["folder"]) / "agents-config.json"
-            self.assertEqual(list(json.loads(read_text(frozen))["agents"]), ["worker"])
-            self.assertEqual(tasks.schedule(project, "worker")["job"]["last"]["detail"], "Inbox inspected.")
+        profile = self.root / "profile"
+        directory = profile / "schedules"
+        path = directory / (tasks.task_id(directory, project, "worker") + ".json")
+        job = {"root": str(project), "agent": "worker", "goal": "Inspect files", "revision": revision,
+               "access": tasks.schedule_access(project, "worker")}
+        write_json(path, job)
+        with patch.dict(os.environ, {"GLASS_CONFIG_HOME": str(profile)}), patch.object(tasks, "execute_run",
+                side_effect=lambda *args, **kwargs: dict(args[2], status="completed", loop_outcome="completed")) as run:
+            self.assertEqual(tasks.run_job(path, "stale"), 1)
+            run.assert_not_called()
+            self.assertEqual(tasks.run_job(path, tasks.job_digest(job)), 0)
             config["agents"]["worker"]["instructions"] = "Changed after approval."
-            write_json(project / ".agentctl" / "agents.json", config)
-            self.assertEqual(tasks.run_job(path, approved_job), 1)
-            execute.assert_called_once()
-            needs_review = tasks.schedule(project, "worker")["job"]
-            self.assertTrue(needs_review["needs_review"])
-            self.assertIn("save its schedule again", needs_review["last"]["detail"])
+            write_json(project / ".agentctl/agents.json", config)
+            self.assertEqual(tasks.run_job(path, tasks.job_digest(job)), 1)
+            run.assert_called_once()
 
     def test_retention_expires_only_finished_runs_and_preserves_other_project_files(self):
         from agentctl import retention
@@ -426,45 +377,20 @@ class ClaudeSDKClient:
             self.assertEqual(store.ids(), {active})
             self.assertTrue((project / "AGENTS.md").is_file())
 
-    def test_linux_daily_schedule_writes_user_units_and_controls_the_timer(self):
-        from agentctl import scheduled_task as tasks, scheduled_task_linux as linux
-        from agentctl.dashboard_teams import read_team_config
+    def test_legacy_linux_task_cleanup_preserves_other_units(self):
+        from agentctl import scheduled_task_linux as linux
 
-        project = self.root / "project"
-        profile = self.root / "profile with %H and $HOME"
-        project.mkdir()
-        initialize(project)
-        initialize_agents(project)
-        _, revision = read_team_config(project)
-        commands = []
-
-        def manager(*args):
-            commands.append(args)
-            if args[0] == "show":
-                if args[-1].endswith(".timer"):
-                    return "LoadState=loaded\nActiveState=active\nNextElapseUSecRealtime=@1893456000\n"
-                return "ActiveState=inactive\nExecMainStatus=0\nExecMainStartTimestamp=\n"
-            return ""
-
-        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(profile), "GLASS_CONFIG_HOME": str(profile / "glass")}), \
-             patch.object(tasks.sys, "platform", "linux"), patch.object(tasks, "available", return_value=True), \
-             patch.object(linux, "systemctl", side_effect=manager):
-            job = tasks.schedule(project, "worker", "save", {"goal": "Review yesterday's files",
-                                                              "time": "07:15", "revision": revision})["job"]
-            unit_dir = profile / "systemd" / "user"
-            service, = unit_dir.glob("*.service")
-            timer, = unit_dir.glob("*.timer")
-            self.assertIn("OnCalendar=*-*-* 07:15:00", timer.read_text(encoding="utf-8"))
-            command = service.read_text(encoding="utf-8")
-            self.assertIn("%%H and $HOME", command)
-            self.assertNotIn("Review yesterday", command)
-            self.assertEqual(job["scheduler"]["next_run"], "2030-01-01T00:00:00+00:00")
-            tasks.schedule(project, "worker", "run")
-            tasks.schedule(project, "worker", "pause")
-            tasks.schedule(project, "worker", "resume")
-            self.assertIn(("--no-block", "start", "--", service.name), commands)
-            self.assertIn(("disable", "--now", "--", timer.name), commands)
-            self.assertIn(("enable", "--now", "--", timer.name), commands)
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root)}), patch.object(linux, "systemctl") as manager:
+            directory = linux.unit_directory()
+            directory.mkdir(parents=True)
+            service = directory / "glass-agent-fixture.service"
+            timer = service.with_suffix(".timer")
+            other = directory / "another.timer"
+            for path in (service, timer, other):
+                path.touch()
+            linux.task_request("fixture", "remove")
+            self.assertEqual(list(directory.iterdir()), [other])
+            manager.assert_any_call("disable", "--now", "--", timer.name)
 
     def test_managed_worker_reads_updated_scope_through_authenticated_dashboard(self):
         project = self.root / "project"

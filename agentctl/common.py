@@ -54,7 +54,6 @@ timeout_seconds = 1800
 # Glass config, not here: see `agentctl settings`.
 ollama_url = "http://127.0.0.1:11434"
 local_model = "agentctl-helper:latest"
-local_base_model = "qwen2.5-coder:3b-instruct-q4_K_M"
 local_num_ctx = 4096
 local_num_predict = 512
 '''
@@ -201,6 +200,14 @@ def executable_setting(key, value):
     return value
 
 
+def user_setting(key, value):
+    if key == "local_model":
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or not value.isprintable():
+            raise UserError("Choose a local model ID of at most 200 printable characters.")
+        return value.strip()
+    return executable_setting(key, value)
+
+
 def load_user_config():
     path = user_config_path()
     if not path.is_file():
@@ -209,25 +216,25 @@ def load_user_config():
         supplied = tomllib.loads(read_text(path))
     except tomllib.TOMLDecodeError as exc:
         raise UserError(f"Invalid {path}: {exc}") from exc
-    unknown = set(supplied) - set(EXECUTABLE_KEYS)
+    unknown = set(supplied) - {*EXECUTABLE_KEYS, "local_model"}
     if unknown:
         raise UserError(f"Unknown keys in {path}: {', '.join(sorted(unknown))}")
-    return {key: executable_setting(key, value) for key, value in supplied.items()}
+    return {key: user_setting(key, value) for key, value in supplied.items()}
 
 
 def save_user_settings(updates):
-    """Merge executable settings into the user config. An empty value removes the key."""
+    """Merge settings into the user config. An empty value removes the key."""
     values = load_user_config()
     for key, value in updates.items():
-        if key not in EXECUTABLE_KEYS:
+        if key not in (*EXECUTABLE_KEYS, "local_model"):
             raise UserError(f"Unknown setting: {key}")
         if value is None or (isinstance(value, str) and not value.strip()):
             values.pop(key, None)
         else:
-            values[key] = executable_setting(key, value)
+            values[key] = user_setting(key, value)
     lines = ["# Glass user settings. Executable paths are kept here, outside projects,",
              "# so a repository cannot choose what Glass runs.", ""]
-    lines += [f"{key} = {json.dumps(values[key])}" for key in EXECUTABLE_KEYS if key in values]
+    lines += [f"{key} = {json.dumps(values[key])}" for key in (*EXECUTABLE_KEYS, "local_model") if key in values]
     write_text(user_config_path(), "\n".join(lines) + "\n")
     return values
 

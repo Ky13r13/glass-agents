@@ -173,7 +173,7 @@ function buildFlow(job) {
   add('controller', {label: 'Controller', sub: job.agent_workflow || 'workflow', kind: 'controller', depth: 1, status: job.status});
   link('you', 'controller', 'task', {open: running, text: job.goal});
   const slotAgent = new Map(), callRecords = new Map(Object.entries(run.agent_activity || {}));
-  let swarm = run.workflow_type === 'swarm';
+  let swarm = job.swarm || run.workflow_type === 'swarm';
   for (const event of events) {
     const f = event.flow || {};
     if (f.type === 'candidate.created') { swarm = true; slotAgent.set(f.slot, f.agent); }
@@ -190,7 +190,6 @@ function buildFlow(job) {
     if (f.actor === 'swarm') swarm = true;
   }
   const calls = [...callRecords.values()];
-  swarm ||= calls.some(call => call.name.includes('.'));
   if (swarm) add('controller', {label: 'Swarm', sub: job.agent_workflow || 'workflow'});
   const split = (actor) => {
     const dot = swarm ? String(actor).indexOf('.') : -1;
@@ -486,7 +485,8 @@ function renderDetail() {
   $('selection-empty').hidden = !!job; $('selection-detail').hidden = !job;
   if (!job) return;
   const running = activeStates.has(job.status);
-  const canContinue = finishedStates.has(job.status);
+  const isSwarm = job.swarm || job.run?.workflow_type === 'swarm';
+  const canContinue = finishedStates.has(job.status) && !isSwarm;
   $('detail-name').textContent = job.name;
   setPortrait($('detail-avatar'), jobPortraitId(job), job.status);
   $('detail-subtitle').textContent = jobModel(job) + ' · ' + elapsed(job);
@@ -511,6 +511,7 @@ function renderDetail() {
     }
   }
   $('followup-hint').textContent = liveMessage ? 'Read on the agent’s next turn; it does not interrupt a response.' :
+    isSwarm ? 'Open Teams → Swarm to launch another comparison.' :
     job.external ? 'Started from the terminal; stop or resume it there.' :
     canContinue ? 'Starts a fresh task with this result as context.' :
     'Available when the task finishes.';
@@ -704,10 +705,29 @@ function renderConnections(force = false) {
   infoRow(managed, 'Definitions', state.managed && state.managed.configured ? '.agentctl/agents.json' : 'Run agentctl agents init');
   infoRow(managed, 'Workflows', ((state.managed && state.managed.workflows) || []).join(', ') || 'None');
   grid.append(managed);
+  root.append(node('h2', '', 'Cloud-hosted models'), grid);
+  const local = node('section', 'panel connection-card');
+  local.append(node('h2', '', 'Local models (experimental)'));
+  const label = node('label', 'field', 'Default Ollama model');
+  const picker = node('select'); picker.id = 'local-default'; label.append(picker);
+  const load = node('button', 'button secondary small', 'Load models');
+  load.id = 'local-default-load';
+  const status = node('small', 'muted'); status.id = 'local-default-status'; status.setAttribute('role', 'status');
+  const saveLocal = button('Save default', 'button primary small', async () => {
+    try {
+      await api('/api/settings', {local_model: picker.value});
+      await refresh(); toast('Local model saved.');
+    } catch (error) { toast(error.message); }
+  });
+  const actions = node('div', 'connection-buttons'); actions.append(load, saveLocal);
+  local.append(label, actions, status);
+  root.append(local);
+  modelPicker('local-default', 'local', state.settings.local_model);
+  picker.disabled = load.disabled = saveLocal.disabled = state.demo;
   const storage = node('section', 'panel connection-card');
   storage.append(node('h2', '', 'Storage'));
   infoRow(storage, 'Project state and run logs', state.storage.project);
-  infoRow(storage, 'User settings and schedules', state.storage.profile);
+  infoRow(storage, 'User settings', state.storage.profile);
   infoRow(storage, 'Glass installation', state.storage.install || 'Managed outside this dashboard');
   if (state.storage.install) {
     const uninstall = button('Uninstall Glass', 'button danger small', async () => {
@@ -724,8 +744,7 @@ function renderConnections(force = false) {
     });
     storage.append(uninstall);
   }
-  grid.append(storage);
-  root.append(grid, node('p', 'info-caption page-note', 'Log in with each CLI in your terminal first; agentctl reuses that authentication and never asks for API keys. Project: ' + state.root));
+  root.append(storage, node('p', 'info-caption page-note', 'Log in with each CLI in your terminal first; agentctl reuses that authentication and never asks for API keys. Project: ' + state.root));
 }
 function renderHistory() {
   if (currentView !== 'history') return;
@@ -811,7 +830,7 @@ function modelPicker(id, backend, selected = '') {
   const request = Symbol();
   select.catalogRequest = request;
   function render(models, current) {
-    const defaultLabel = id === 'launch-model' && backend === 'claude-sdk' ? 'Per-agent settings' : 'Runtime default';
+    const defaultLabel = id === 'local-default' ? 'Use project default' : id === 'launch-model' && backend === 'claude-sdk' ? 'Per-agent settings' : 'Runtime default';
     select.replaceChildren(new Option(defaultLabel, ''));
     for (const model of models) select.add(new Option(model.label, model.id));
     if (current && !models.some(model => model.id === current)) select.add(new Option(current + ' (saved selection)', current));
@@ -850,8 +869,8 @@ function accessOptions(model = '') {
     backend === 'local' || backend === 'codex-local' ? [['read-only', 'Read-only']] :
     [['read-only', 'Read-only'], ['workspace-write', 'Can write · exclusive']];
   for (const [value, text] of options) { const option = node('option', '', text); option.value = value; select.append(option); }
-  $('launch-note').textContent = backend === 'claude-sdk' ? 'Runs a workflow from .agentctl/agents.json (feedback loop or swarm).' :
-    backend === 'opencode' ? 'Uses your OpenCode permissions; runs alone in this project.' : 'Uses your existing CLI login. Writers run one at a time.';
+  $('launch-note').textContent = backend === 'claude-sdk' ? 'Runs a workflow from .agentctl/agents.json using its saved roles.' :
+    backend === 'opencode' ? 'Uses your OpenCode permissions; runs alone in this project.' : ['local', 'codex-local'].includes(backend) ? 'Uses the experimental Ollama connection. Select its default in Connections.' : 'Uses your existing CLI login. Writers run one at a time.';
   modelPicker('launch-model', backend, model);
 }
 function openLaunch(job) {

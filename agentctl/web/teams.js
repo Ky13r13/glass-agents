@@ -46,9 +46,6 @@
     const full = !saved || roster.length + otherAgents.length >= saved.max_agents;
     $('team-copy').disabled = !active || full;
     $('team-add').disabled = $('team-import').disabled = full;
-    $('team-schedule').hidden = !state?.scheduling;
-    $('schedule-overview').hidden = !state?.scheduling;
-    $('team-schedule').disabled = dirty || !active || !saved.agents.some(agent => agent.name === active.name);
   }
 
   function changed() {
@@ -124,12 +121,19 @@
     $('team-tools-count').textContent = active.project_tools.length;
   }
 
+  let skillLimit = 20;
   function renderSkills() {
     const query = $('team-skill-search').value.trim().toLowerCase();
-    const matches = Object.entries(saved.available_skills)
-      .filter(([name, description]) => (name + ' ' + description).toLowerCase().includes(query))
-      .sort(([a], [b]) => Number(active.skills.includes(b)) - Number(active.skills.includes(a)));
-    $('team-skills').replaceChildren(...matches.map(([name, description]) => {
+    const words = query.split(/\s+/).filter(Boolean);
+    const assignedOnly = $('team-skills-assigned').checked;
+    const matches = Object.entries(saved.available_skills).filter(([name, description]) =>
+      (!assignedOnly || active.skills.includes(name)) && words.every(word =>
+        (name + ' ' + description).toLowerCase().includes(word)));
+    const rank = name => (name === query ? 4 : 0) + (query && name.includes(query) ? 2 : 0) + Number(active.skills.includes(name));
+    matches.sort(([a], [b]) => rank(b) - rank(a) || a.localeCompare(b));
+    $('skill-results').textContent = Math.min(matches.length, skillLimit) + ' of ' + matches.length + ' skills';
+    $('skill-more').hidden = matches.length <= skillLimit;
+    $('team-skills').replaceChildren(...matches.slice(0, skillLimit).map(([name, description]) => {
       const label = node('label');
       const checkbox = node('input');
       checkbox.type = 'checkbox';
@@ -138,13 +142,26 @@
         active.skills = checkbox.checked ? [...active.skills, name] : active.skills.filter(skill => skill !== name);
         updateCounts();
         changed();
+        if (assignedOnly) renderSkills();
       });
       label.append(checkbox, document.createTextNode(name + ' — ' + description));
-      return label;
+      const row = node('div', 'skill-row');
+      const preview = button('Preview', 'button secondary small', async () => {
+        try {
+          const result = await api('/api/skill?name=' + encodeURIComponent(name));
+          showText(name, result.text);
+        } catch (error) { toast(error.message); }
+      });
+      preview.setAttribute('aria-label', 'Preview ' + name);
+      row.append(label, preview);
+      return row;
     }));
     if (!matches.length) $('team-skills').textContent = 'No matching skills.';
   }
-  $('team-skill-search').addEventListener('input', renderSkills);
+  for (const id of ['team-skill-search', 'team-skills-assigned']) {
+    $(id).addEventListener('input', () => { skillLimit = 20; renderSkills(); });
+  }
+  $('skill-more').addEventListener('click', () => { skillLimit += 20; renderSkills(); });
 
   function renderRoles(leadName = lead.value, reviewerName = reviewer.value) {
     options(lead, [['', 'Choose lead'], ...roster.map(agent => [agent.name, agent.name])], leadName);
@@ -314,7 +331,6 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) { toast(error.message); }
   });
-  $('team-schedule').addEventListener('click', () => openAgentSchedule(active, saved.revision));
   $('team-remove').addEventListener('click', () => {
     const original = saved.agents.find(agent => agent.name === active.name);
     roster = roster.filter(agent => agent !== active);
@@ -530,26 +546,97 @@
     finally { pending = false; controls(); }
   });
 
-  $('team-run').addEventListener('click', async () => {
-    if (dirty || pending || !workflow.value) return;
-    const goal = $('team-goal').value.trim();
+  const swarmWorkflow = $('swarm-workflow');
+  function showSwarmSettings() {
+    const spec = saved?.workflows[swarmWorkflow.value];
+    $('swarm-settings').textContent = spec ?
+      spec.candidates.join(', ') + ' · Critics: ' + spec.critics.join(', ') +
+      ' · Up to ' + spec.max_rounds + ' rounds · ' +
+      (spec.apply_winner ? 'Applies the winner automatically' : 'Manual patch application') : '';
+  }
+  swarmWorkflow.addEventListener('change', showSwarmSettings);
+  let previewedExample;
+  function refreshSwarmChoices(selectedName) {
+    const names = Object.keys(saved.workflows).filter(name => saved.workflows[name].type === 'swarm');
+    swarmWorkflow.replaceChildren(...names.map(name => new Option(name, name)));
+    if (selectedName) swarmWorkflow.value = selectedName;
+    $('swarm-empty').hidden = !!names.length;
+    $('swarm-preview').hidden = true;
+    $('swarm-example').disabled = state.demo;
+    $('swarm-submit').disabled = !names.length || state.demo;
+    showSwarmSettings();
+  }
+  $('open-swarm').addEventListener('click', () => {
+    if (!saved || dirty || pending) { toast('Load the team and finish any pending edits first.'); return; }
+    refreshSwarmChoices();
+    $('swarm-goal').value = '';
+    $('swarm-dialog').showModal();
+  });
+  $('swarm-example').addEventListener('click', async () => {
+    const button = $('swarm-example');
+    button.disabled = true;
+    $('swarm-preview').hidden = true;
+    try {
+      const example = await api('/api/swarm/example');
+      const [name, spec] = Object.entries(example.workflows)[0];
+      const details = $('swarm-preview-details');
+      details.replaceChildren();
+      infoRow(details, 'Workflow', name);
+      for (const role of [...spec.candidates, ...spec.critics]) {
+        const agent = example.agents[role];
+        const kind = spec.critics.includes(role) ? 'Critic' : 'Candidate';
+        infoRow(details, kind, role + ' · ' + agent.backend + ' · ' + (agent.write_scope.join(', ') || 'Read-only'));
+      }
+      const checks = Object.entries(example.checks).map(([key, argv]) => key + ' · ' + JSON.stringify(argv));
+      infoRow(details, 'Required checks', checks.join(' / ') || 'None configured');
+      infoRow(details, 'Maximum rounds', String(spec.max_rounds));
+      infoRow(details, 'Winner patch', spec.apply_winner ? 'Applied automatically' : 'Manual application');
+      previewedExample = {name, revision: example.revision};
+      $('swarm-preview').hidden = false;
+    } catch (error) { toast(error.message); }
+    finally { button.disabled = false; }
+  });
+  $('swarm-example-save').addEventListener('click', async () => {
+    const button = $('swarm-example-save');
+    button.disabled = true;
+    try {
+      const result = await api('/api/swarm/example', {revision: previewedExample.revision});
+      showTeam(result, workflow.value);
+      refreshSwarmChoices(previewedExample.name);
+      toast('Swarm configuration saved.');
+    } catch (error) { toast(error.message); }
+    finally { button.disabled = false; }
+  });
+  async function launchSavedWorkflow(swarm) {
+    const goalField = $(swarm ? 'swarm-goal' : 'team-goal');
+    const name = swarm ? swarmWorkflow.value : workflow.value;
+    if (dirty || pending || !name) return;
+    const goal = goalField.value.trim();
     if (!goal) {
-      $('team-goal').focus();
-      toast('Describe what the team should do.');
+      goalField.focus();
+      toast('Describe the goal for this run.');
       return;
     }
     pending = true;
     controls();
+    $('swarm-submit').disabled = true;
     try {
-      const job = await reviewedRequest('/api/team/launch', {revision: saved.revision, workflow: workflow.value, goal});
+      const job = await reviewedRequest(swarm ? '/api/swarm' : '/api/team/launch',
+        {revision: saved.revision, workflow: name, goal});
       if (!job) return;
+      if (swarm) $('swarm-dialog').close();
       selected = job.id;
       focus = null;
-      $('team-goal').value = '';
+      goalField.value = '';
       setView('agents');
       await refresh();
-      toast('Team queued.');
+      toast(swarm ? 'Swarm queued.' : 'Team queued.');
     } catch (error) { toast(error.message); }
-    finally { pending = false; controls(); }
+    finally { pending = false; controls(); $('swarm-submit').disabled = false; }
+  }
+  $('team-run').addEventListener('click', () => launchSavedWorkflow(false));
+  $('swarm-form').addEventListener('submit', event => {
+    event.preventDefault();
+    return launchSavedWorkflow(true);
   });
 }

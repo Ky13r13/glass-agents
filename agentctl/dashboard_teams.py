@@ -47,10 +47,53 @@ def team_state(root):
                    for name, agent in config["agents"].items()],
         "workflows": {name: {"members": workflow_members(config, name),
                              **{key: spec[key] for key in ("type", "agent", "worker", "reviewer", "prerequisites",
-                                                         "reserve_agents", "excluded_agents")
+                                                         "reserve_agents", "excluded_agents", "candidates", "critics",
+                                                         "max_rounds", "apply_winner")
                                 if key in spec}}
                       for name, spec in config["workflows"].items()},
     }
+
+
+def swarm_example(config):
+    """Build a small Codex swarm using the default workflow's existing checks."""
+    def unused(base, entries):
+        name = base
+        suffix = 2
+        while name in entries:
+            name = f"{base}-{suffix}"
+            suffix += 1
+        return name
+
+    agents = {}
+    for base, instructions, scope in (
+        ("swarm-minimal", "Take the simplest approach to the task and report the supporting evidence.", ["**"]),
+        ("swarm-alternative", "Try an independent approach. Exercise edge cases and report what you observed.", ["**"]),
+        ("swarm-critic", "Compare the candidate to the task using its changes and observed checks. Explain gaps.", []),
+    ):
+        agents[unused(base, config["agents"])] = {"backend": "codex", "instructions": instructions, "write_scope": scope}
+    first, second, critic = agents
+    name = unused("compare", config["workflows"])
+    checks = config["workflows"].get("default", {}).get("required_checks", [])
+    workflow = {"type": "swarm", "candidates": [first, second], "critics": [critic], "max_rounds": 2,
+                "required_checks": checks, "apply_winner": False}
+    return {"agents": agents, "workflows": {name: workflow}}
+
+
+def preview_swarm_example(root):
+    config, revision = read_team_config(root)
+    additions = swarm_example(config)
+    workflow, = additions["workflows"].values()
+    checks = {name: config["tools"][name]["argv"] for name in workflow["required_checks"]}
+    return {"revision": revision, "checks": checks, **additions}
+
+
+def save_swarm_example(root, body):
+    config, revision = read_team_config(root)
+    if "revision" not in body or revision != body["revision"]:
+        raise UserError("Agent definitions changed. Reopen the example to review it again.")
+    for section, entries in swarm_example(config).items():
+        config[section].update(entries)
+    return write_team_config(root, validate_config(config), revision)
 
 
 def save_team(root, body):
@@ -96,6 +139,10 @@ def save_team(root, body):
         if count > 12:
             validated["workflows"][name].update(max_agent_calls=3 * count, max_tool_calls=4 * count,
                                                 max_turns_per_agent=2 * count, timeout_seconds=120 * count)
+    return write_team_config(root, validated, revision)
+
+
+def write_team_config(root, validated, revision):
     if len((json.dumps(validated, indent=2, ensure_ascii=False) + "\n").encode()) > 512 * 1024:
         raise UserError("Agent configuration exceeds 512 KiB.")
     write_json(config_path(root), validated)

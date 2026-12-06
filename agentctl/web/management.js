@@ -30,50 +30,6 @@ async function reviewedRequest(route, spec) {
   return api(route, {...spec, review: plan.token});
 }
 
-async function showSchedules(pause = false) {
-  const content = $('schedules-content');
-  const button = $('schedules-pause-all');
-  button.disabled = $('schedules-refresh').disabled = true;
-  content.textContent = pause ? 'Pausing schedules…' : 'Loading schedules…';
-  try {
-    const rows = pause ? await api('/api/schedules/pause', {}) : await api('/api/schedules');
-    content.replaceChildren();
-    if (!rows.length) content.textContent = 'There are no schedules for this project.';
-    for (const row of rows) {
-      const item = node('section', 'access-role');
-      item.append(node('h3', '', row.agent + ' · ' + row.time), node('p', 'muted access-task', row.goal));
-      const scheduler = row.scheduler;
-      const next = scheduler?.next_run ? new Date(scheduler.next_run).toLocaleString() : '';
-      const status = row.error || (!scheduler ? 'System task missing' : scheduler.paused ? 'Paused' :
-        scheduler.state === 'Running' ? 'Running' : next ? 'Next run · ' + next : 'Enabled');
-      item.append(node('p', '', status));
-      if (row.needs_review) item.append(node('p', 'muted', 'Review and save the agent schedule again.'));
-      if (scheduler?.last_code && scheduler.state !== 'Running' &&
-          (!row.last || new Date(scheduler.last_run) > new Date(row.last.started))) {
-        item.append(node('p', 'muted', 'Scheduler error · ' + scheduler.last_code));
-      } else if (row.last) {
-        const result = row.last.success ? 'Completed' : 'Failed';
-        item.append(node('p', 'muted access-task', result + ' · ' + new Date(row.last.finished).toLocaleString() + ' · ' + row.last.detail));
-      }
-      content.append(item);
-    }
-    button.disabled = !rows.some(row => row.error || (row.scheduler && !row.scheduler.paused));
-  } catch (error) {
-    content.textContent = error.message;
-  } finally {
-    $('schedules-refresh').disabled = false;
-  }
-}
-
-$('schedule-overview').addEventListener('click', () => {
-  $('schedules-dialog').showModal();
-  showSchedules();
-});
-$('schedules-refresh').addEventListener('click', () => showSchedules());
-$('schedules-pause-all').addEventListener('click', () => {
-  if (window.confirm('Pause future scheduled starts for this project? Running tasks will continue.')) showSchedules(true);
-});
-
 const retentionError = message => {
   $('retention-error').textContent = message;
   $('retention-error').hidden = !message;

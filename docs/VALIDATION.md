@@ -1,5 +1,7 @@
 # Validation record
 
+The Linux CI workflow runs the full unittest suite on Python 3.11 with the optional agent dependencies installed. The Windows workflow runs the portable smoke tests. Both run on pushes and pull requests.
+
 Version: 0.1.0. Checked 2026-10-01 in a Linux environment with Python 3.12.14 and Git 2.51.1.
 
 Command:
@@ -32,7 +34,7 @@ Result: **28 tests passed** in the final run (approximately 5.9 seconds).
 
 Hosted Codex and an actual Ollama model were not available in the test environment. The test provider processes and HTTP server are fixtures; these tests do not establish compatibility with every runtime release, real model quality, account permissions, GPU speed, or actual VRAM fit.
 
-The 1080 Ti profile is a recommended starting configuration based on documented runtime support and model size. Run `agentctl doctor`, `agentctl models setup`, `agentctl models benchmark`, and `ollama ps` on the target PC before relying on local performance. Start with a read-only task to check your actual Codex installation.
+The 1080 Ti profile is a recommended starting configuration based on documented runtime support and model size. Run `agentctl doctor`, `agentctl models list`, and `ollama ps` on the target PC before relying on local performance. Start with a read-only task to check your actual Codex installation.
 
 There is no claim of measured token savings. Compare representative completed tasks, including retries and verification work, before deciding whether local helpers or parallel readers improve your workflow.
 

@@ -20,8 +20,6 @@ Open **Teams**, select a saved team, and enter a task. For a first team, use **D
 
 Use **Agent library** in the team selector to save an agent on its own. **Export agent** and **Import agent** let you copy a definition between projects.
 
-## 4. Schedule a daily task
+## Recurring tasks
 
-In **Teams → Agent library**, select a saved agent and click **Schedule task**. Enter what the agent should do, choose a daily time, and click **Save schedule**. Use **Run now** to test it. Reopen the schedule to see the last result, open the run in Glass, or **Pause** or **Resume** future starts.
-
-Windows Task Scheduler runs the job even while the dashboard is closed. The computer must be awake and your Windows account signed in. Each start creates a fresh run with the agent's saved permissions. If the project's agent definitions change, review them and save the schedule again before it runs. If another Glass operation holds the project lock when a scheduled run starts, Glass records a failure and waits for the next scheduled or manual start.
+Use Windows Task Scheduler to run `agentctl -C PROJECT agents ask AGENT "TASK"`. Manage earlier Glass registrations named `Glass-<id>` in Task Scheduler.

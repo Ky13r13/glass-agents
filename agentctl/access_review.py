@@ -33,9 +33,7 @@ def review(root, cfg, spec):
     roles = []
     if spec.get("template"):
         workflow = spec["template"]
-        output = f"deliverables/{workflow}/new-run"
-        config = template_config(workflow, spec.get("template_backend", "codex"), output_dir=output,
-                                 model=spec.get("model"))
+        config = template_config(workflow, spec.get("template_backend", "codex"), model=spec.get("model"))
         names = workflow_members(config, workflow)
     elif backend == "claude-sdk":
         config, revision = read_team_config(root)
@@ -55,8 +53,6 @@ def review(root, cfg, spec):
         agent = config["agents"][name]
         model = spec.get("model") if agent["backend"] == "claude-sdk" else None
         scope = agent["write_scope"]
-        if spec.get("template"):
-            scope = [path.replace(output, f"deliverables/{workflow}/<run-id>") for path in scope]
         roles.append(role(root, cfg, name, agent["backend"], model or agent.get("model"),
                           scope, agent["project_tools"], agent["mcp_servers"]))
     if not roles:

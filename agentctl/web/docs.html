@@ -5,7 +5,7 @@
       <li><a href="#docs-start">Install and open a project</a></li>
       <li><a href="#docs-connect">Connect a runtime</a></li>
       <li><a href="#docs-agents">Run and reuse agents</a></li>
-      <li><a href="#docs-automation">Schedule a task</a></li>
+      <li><a href="#docs-automation">Swarm and recurring runs</a></li>
       <li><a href="#docs-security">Verify access before running</a></li>
       <li><a href="#docs-storage">Find files and logs</a></li>
       <li><a href="#docs-uninstall">Uninstall Glass</a></li>
@@ -64,14 +64,8 @@
   </section>
 
   <section class="panel docs-section" id="docs-automation">
-    <h2>Schedule a task</h2>
-    <ol>
-      <li>In <strong>Teams → Agent library</strong>, select a saved agent and click <strong>Schedule task</strong>.</li>
-      <li>Enter the task and daily local time. Review its permissions and click <strong>Save schedule</strong>.</li>
-      <li>Click <strong>Run now</strong>, open the result, and confirm the expected files and output. Use <strong>Pause</strong> or <strong>Resume</strong> for future starts.</li>
-    </ol>
-    <p>Windows uses Task Scheduler under your signed-in account. Linux requires an active systemd user session. The dashboard can be closed. Each start creates a fresh run, so keep any record of already processed inputs in the project. Review and save again if Glass reports that agent definitions changed.</p>
-    <p>Use <strong>Teams → Schedules</strong> to see the project's next runs and latest results. <strong>Pause all</strong> stops future starts and lets running tasks finish.</p>
+    <h2>Swarm and recurring runs</h2>
+    <p>Open Teams → Swarm. If you have no saved swarm, choose Use example configuration to preview its agents and checks, then Save example. Enter a research or test goal and choose Launch swarm to review access and start the run. Schedule recurring CLI runs with your operating system.</p>
   </section>
 
   <section class="panel docs-section" id="docs-security">
@@ -81,7 +75,7 @@
       <li><strong>Check the actual folder.</strong> Confirm the resolved project state path in <strong>Connections → Storage</strong>. Start with a test folder containing only files you intend to share. Keep secrets outside it.</li>
       <li><strong>Confirm the runtime and tools.</strong> Check the executable path in <strong>Connections</strong>. For a saved agent, check its write scope, peers, and assigned project tools in <strong>Teams</strong>. Review MCP servers in the project definitions and approve only commands and servers you trust.</li>
       <li><strong>Test the OS account.</strong> Using that account in File Explorer or your Linux file manager, confirm it can open a harmless sample inside the project and is denied access to a harmless sample outside the intended boundary. Check the provider's own filesystem and network policy too.</li>
-      <li><strong>Review one harmless run before scheduling.</strong> Inspect its packet, launch details, activity, output, and files changed. Check the task with <strong>Run now</strong> before relying on it unattended. A clean run shows what happened in that test. It cannot establish that future reads are blocked.</li>
+      <li><strong>Review one harmless run before scheduling.</strong> Inspect its packet, launch details, activity, output, and files changed. Run the CLI command manually before relying on it unattended. A clean run shows what happened in that test. It cannot establish that future reads are blocked.</li>
     </ol>
     <dl class="docs-workflows">
       <dt>Direct Ollama</dt>
@@ -124,7 +118,7 @@
       <li><strong>Browser did not open.</strong> Open the newest single-use link printed in the console. Use a fresh link for another browser.</li>
       <li><strong>Runtime is missing or the catalog is empty.</strong> Check the executable in <strong>Connections</strong>, confirm the runtime works outside Glass, then reopen Glass and load the models again.</li>
       <li><strong>Draft or task failed.</strong> Read the error in <strong>Activity</strong> or the draft panel. Look at <code>stderr.log</code> and the reported result before retrying. Provider completion does not verify correctness.</li>
-      <li><strong>Scheduled task did not run.</strong> Open <strong>Schedule task</strong> and check its last result. Verify the Windows sign-in or Linux user session, provider credentials, reviewed agent definition, and project lock status.</li>
+
     </ul>
   </section>
 </section>

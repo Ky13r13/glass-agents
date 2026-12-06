@@ -30,13 +30,10 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `resume [FOLLOWUP]` | Build a fresh continuation from the saved handoff. |
 | `verify ID -- COMMAND ARG...` | Run a check directly, without a shell; persist evidence. |
 | `workflow list` | List built-in workflows. |
-| `workflow export NAME [--backend BACKEND] [--model NAME]` | Print editable agent configuration as JSON. |
+| `workflow export NAME [--backend BACKEND] [--model NAME] [--write-scope PATH]` | Print editable agent configuration as JSON. |
 | `workflow run NAME --goal GOAL [--include PATH] [--write-scope PATH] [--dry-run]` | Run the template or preview its configuration as JSON. |
 | `models list` | List installed models on the configured server. |
 | `models status` | Show loaded models and placement metadata. |
-| `models serve` | Start an Ollama foreground server with conservative defaults. |
-| `models setup [--base NAME] [--model ALIAS]` | Download a base model and create a tuned alias. |
-| `models benchmark [--model NAME]` | Run and save a small structured analysis check. |
 
 `start`, `context`, and `resume` accept `--backend codex|opencode|local|codex-local|claude-sdk`, `--include PATH` (repeatable), `--budget N`, `--model NAME`, `--read-only`, `--prepare-only`, and `--interactive`. OpenCode requires workspace-write scheduling; --read-only is not supported for that backend. Managed feedback uses exclusive scheduling and per-agent scopes from agents.json; use `--agent-workflow` or `--agents-config` to choose alternate definitions. Only hosted Codex supports interactive terminal mode. `resume --run ID` selects a particular earlier run. `checkpoint --run ID` selects the run to describe.
 
@@ -54,9 +51,13 @@ Feedback reviewers and swarm critics assess maintainability alongside correctnes
 
 **Connections → Storage** lists paths used by the current process. **Uninstall Glass** removes the detected installer-managed copy and its registered schedules after confirmation. [Safety and storage reference](SAFETY_AND_STORAGE.md)
 
-**Schedule task** registers one daily job per saved agent per project with Windows Task Scheduler or the Linux systemd user manager. Glass stores schedule configuration and the latest result in the user profile and writes run artifacts to the project. Scheduled invocations run one agent and use a fresh session. They verify the saved revision of the agent definitions before execution.
+Use systemd user timers or Windows Task Scheduler to schedule explicit Glass CLI commands. Previously registered Glass jobs retain their compatibility runner and uninstall cleanup. Use **Teams → Swarm** or explicitly name the workflow in `agents run --workflow NAME` to launch a swarm. A project without a saved swarm can preview and save an example in the Swarm dialog before launching it.
+
+Set an experimental local default with `agentctl settings --local-model MODEL_ID`. An empty string restores the project default.
 
 Managed `agents run`, `agents ask`, and Claude SDK `start`/`context` initialize the project during preparation when valid agent definitions are already present. Use `agents init` to create starter definitions for a new CLI project.
+
+For optional workflows, copy a [preset](../presets/README.md) into the project and use `agentctl agents run GOAL --config presets/NAME.json --workflow NAME`. The supplied presets use `{run_id}` in the writer’s scope and role instructions to give each run its own output directory. For built-in workflow commands, remove the obsolete `--output-dir` flag from existing scripts. Use repeatable `--write-scope` to restrict a writer to project paths.
 
 Built-in `workflow run` initializes the project when it prepares a real run. `workflow list`, `workflow export`, and `workflow run --dry-run` run without project initialization and write no project state. `agentctl init` remains available to set up the project separately.
 
@@ -92,8 +93,7 @@ Edit `.agentctl/config.toml` in the project. Unknown keys are rejected to expose
 | `max_workers` | 2 | Maximum simultaneous team readers; writers remain exclusive. |
 | `timeout_seconds` | 1800 | Scripted task/request/check deadline. Interactive sessions have no wrapper deadline. |
 | `ollama_url` | `http://127.0.0.1:11434` | Loopback HTTP endpoint. |
-| `local_model` | `agentctl-helper:latest` | Local model alias used for analysis. |
-| `local_base_model` | `qwen2.5-coder:7b-instruct-q4_K_M` | Explicit model to download during setup. |
+| `local_model` | `agentctl-helper:latest` | Project default for local analysis. The user-level Local models setting takes precedence. |
 | `local_num_ctx` | 8192 | Local context requested from Ollama. |
 | `local_num_predict` | 1024 | Direct local response token allowance. |
 

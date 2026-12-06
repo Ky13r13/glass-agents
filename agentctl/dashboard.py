@@ -21,7 +21,8 @@ from .access_review import review as describe_access, fingerprint
 from .adapters import connection_info, event_summary, process_connections, provider_argv
 from .common import (Store, UserError, executable_setting, load_config, lock, new_id, now, read_text, run_command,
                      safe_terminal, save_user_settings, state_dir, user_config_dir, user_config_path, write_json)
-from .dashboard_teams import agent_file, read_team_config, save_team, team_state
+from .skills import read_skill
+from .dashboard_teams import agent_file, preview_swarm_example, read_team_config, save_swarm_example, save_team, team_state
 from .draft_session import DraftSession
 from .project import ensure_initialized, initialize, inventory, redact, report
 from .model_catalog import model_choices
@@ -29,7 +30,6 @@ from .processes import native_argv, split_command
 from .runner import execute_run, prepare_run, verify
 from .run_access import validate_agent_access, write_scopes
 from . import retention
-from .scheduled_task import available as scheduling_available, schedule, schedule_overview
 from .uninstall import finish_uninstall, installation, remove_schedules
 from .team_draft import draft_team
 from .workflows import catalog, prepare_template, template_config
@@ -65,7 +65,7 @@ class Dashboard:
         self.verify_thread = None
         self.settings_path = state_dir(self.root) / "dashboard-settings.json"
         self.jobs_path = state_dir(self.root) / "dashboard-jobs.json"
-        self.settings = {"codex_bin": self.cfg["codex_bin"], "opencode_bin": self.cfg["opencode_bin"]}
+        self.settings = {key: self.cfg[key] for key in ("codex_bin", "opencode_bin", "local_model")}
         self.jobs = []
         self.lease = None
         if self.settings_path.exists() and not demo:
@@ -120,7 +120,7 @@ class Dashboard:
         cli_path = self.config().get("claude_cli_path") if backend == "claude-sdk" else None
         return model_choices(backend, self.config(), cli_path)
 
-    def enqueue(self, spec, *, team_revision=None, wait_for_stop=None):
+    def enqueue(self, spec, *, team_revision=None, wait_for_stop=None, swarm=False):
         if not isinstance(spec, dict):
             raise UserError("Expected a task object.")
         goal = bounded_text(spec.get("goal"), "Task")
@@ -145,6 +145,8 @@ class Dashboard:
                 definitions, _ = load_agents(self.root)
                 if agent_workflow not in definitions["workflows"]:
                     raise UserError("Unknown managed feedback workflow.")
+            if (definitions["workflows"][agent_workflow]["type"] == "swarm") != swarm:
+                raise UserError("Select Swarm and choose a saved swarm workflow to launch competing candidates.")
             if not template and not self.demo:
                 from .trust import require_trust
                 require_trust(self.root, definitions)
@@ -178,6 +180,8 @@ class Dashboard:
                    "agent_workflow": agent_workflow if backend == "claude-sdk" else None,
                    "template": template, "template_backend": spec.get("template_backend", "codex") if template else None,
                    "status": "queued", "connection": connection_info(self.root, backend, model, self.config())}
+            if swarm:
+                job["swarm"] = True
             if team_revision is not None:
                 job["team_revision"] = team_revision
             if backend == "claude-sdk":
@@ -240,12 +244,10 @@ class Dashboard:
         if route == "/api/workflow":
             spec = {"template": body.get("workflow"), "template_backend": body.get("backend", "codex"),
                     "model": body.get("model"), "includes": body.get("includes", [])}
-        elif route == "/api/team/launch":
+        elif route in {"/api/team/launch", "/api/swarm"}:
             spec = {"backend": "claude-sdk", "agent_workflow": body.get("workflow")}
         elif route == "/api/followup":
             spec = self.followup_spec(body.get("id"), body)
-        elif route == "/api/schedule":
-            spec = {"backend": "claude-sdk", "agent": body.get("agent")}
         elif route != "/api/jobs":
             raise UserError("This action has no launch access review.")
         return describe_access(self.root, self.config(), spec)
@@ -333,7 +335,7 @@ class Dashboard:
                 rec = prepare_feedback(self.root, cfg, job["goal"], job.get("agent_workflow") or "default",
                                        includes=job["includes"], carry=carry, extra="\n\n".join(dependencies),
                                        parent=parent_run, model=job["model"],
-                                       expected_agent_digest=job.get("reviewed_agent_revision"))
+                                       expected_agent_digest=job.get("reviewed_agent_revision"), allow_swarm=job.get("swarm", False))
             else:
                 rec = prepare_run(self.root, cfg, job["goal"], job["backend"], job["permission"],
                                   includes=job["includes"], model=job["model"], carry=carry,
@@ -380,8 +382,12 @@ class Dashboard:
                 raise UserError("Wait for active tasks to finish before changing connections.")
             changes = {key: executable_setting(key, bounded_text(supplied[key], key, 1000))
                        for key in ("codex_bin", "opencode_bin") if key in supplied}
+            if "local_model" in supplied:
+                changes["local_model"] = bounded_text(supplied["local_model"], "Local model", 200, empty=True)
             # Saved per user, outside the project, so a repository cannot choose what Glass runs.
             save_user_settings(changes)
+            if changes.get("local_model") == "":
+                changes["local_model"] = load_config(self.root)["local_model"]
             self.settings = dict(self.settings, **changes)
         return self.settings
 
@@ -439,11 +445,12 @@ class Dashboard:
         try:
             from .agent_config import load_agents
             definitions, _ = load_agents(self.root)
-            managed.update(configured=True, workflows=list(definitions["workflows"]))
+            workflows = definitions["workflows"]
+            managed.update(configured=True,
+                           workflows=[name for name, spec in workflows.items() if spec["type"] != "swarm"])
         except (UserError, ValueError, OSError) as exc:
             managed["message"] = str(exc)
         return {"version": __version__, "root": str(self.root), "project": self.root.name, "demo": self.demo, "managed": managed,
-                "scheduling": not self.demo and scheduling_available(),
                 "storage": {"project": str(state_dir(self.root)), "profile": str(user_config_dir()),
                             "install": str(self.install_path) if self.install_path else None},
                 "jobs": list(reversed(jobs)), "history": history, "settings": settings, "verifying": verifying,
@@ -489,19 +496,16 @@ class Dashboard:
             self.cfg = load_config(self.root)
             return result
 
-    def save_team(self, body):
+    def save_team(self, body, *, swarm_example=False):
         if self.demo:
             raise UserError("Open a project dashboard to save a team.")
         with self.guard:
             if self.active or self.verifying or any(j["status"] == "queued" for j in self.jobs):
                 raise UserError("Wait for the task queue to become idle before saving agent definitions.")
             with lock(state_dir(self.root) / "operation.lock"):
+                if swarm_example:
+                    return save_swarm_example(self.root, body)
                 return save_team(self.root, body)
-
-    def schedule_agent(self, agent, action="status", body=None):
-        if self.demo:
-            raise UserError("Open a project dashboard to schedule an agent.")
-        return schedule(self.root, agent, action, body)
 
     def trust_team(self, body):
         if self.demo:
@@ -515,7 +519,7 @@ class Dashboard:
             grant_trust(self.root, config, expected)
         return team_state(self.root)
 
-    def launch_team(self, body):
+    def launch_team(self, body, *, swarm=False):
         if self.demo:
             raise UserError("Open a project dashboard to launch a team.")
         with self.guard:
@@ -527,7 +531,7 @@ class Dashboard:
                 raise UserError("Choose a saved workflow.")
             return self.enqueue({"name": workflow, "goal": body.get("goal"), "backend": "claude-sdk",
                                  "permission": "workspace-write", "agent_workflow": workflow},
-                                team_revision=revision)
+                                team_revision=revision, swarm=swarm)
 
     def draft_team(self, body, *, stop=None, progress=None):
         goal = bounded_text(body.get("goal"), "Task")
@@ -902,7 +906,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(result)
             return
         names = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                 "/teams.js": ("teams.js", "text/javascript"), "/schedules.js": ("schedules.js", "text/javascript"),
+                 "/teams.js": ("teams.js", "text/javascript"),
                  "/management.js": ("management.js", "text/javascript"),
                  "/choose-project.js": ("choose-project.js", "text/javascript"),
                  "/portraits.js": ("portraits.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
@@ -989,11 +993,11 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/setup": lambda: dashboard.setup(bool(body.get("agents"))),
                     "/api/team": lambda: dashboard.save_team(body),
                     "/api/team/agent-file": lambda: agent_file(body),
-                    "/api/schedule": lambda: dashboard.schedule_agent(body.get("agent"), body.get("action"), body),
-                    "/api/schedules/pause": lambda: schedule_overview(dashboard.root, pause_all=True),
                     "/api/retention": lambda: dashboard.manage_retention(body),
                     "/api/team/draft": lambda: dashboard.drafts.start(body),
                     "/api/team/draft/cancel": lambda: dashboard.drafts.cancel(body.get("id")),
+                    "/api/swarm/example": lambda: dashboard.save_team(body, swarm_example=True),
+                    "/api/swarm": lambda: dashboard.launch_team(body, swarm=True),
                     "/api/team/launch": lambda: dashboard.launch_team(body),
                     "/api/team/trust": lambda: dashboard.trust_team(body),
                     "/api/models": lambda: dashboard.models(body.get("backend")),
@@ -1005,10 +1009,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 routes = {
                     "/api/state": dashboard.state,
+                    "/api/swarm/example": lambda: preview_swarm_example(dashboard.root),
+                    "/api/skill": lambda: {"text": read_skill(query.get("name", [""])[0])},
                     "/api/team": lambda: team_state(dashboard.root),
                     "/api/team/draft": dashboard.drafts.status,
-                    "/api/schedule": lambda: dashboard.schedule_agent(query.get("agent", [""])[0]),
-                    "/api/schedules": lambda: schedule_overview(dashboard.root),
                     "/api/retention": lambda: retention.summary(dashboard.root),
                     "/api/run-access": lambda: dashboard.run_access(ident),
                     "/api/events": lambda: dashboard.events(ident, int(query.get("offset", ["0"])[0])),
@@ -1018,27 +1022,22 @@ class Handler(BaseHTTPRequestHandler):
             if url.path not in routes:
                 self.send({"error": "Not found."}, 404)
                 return
-            requires_review = post and (url.path in {"/api/jobs", "/api/workflow", "/api/team/launch", "/api/followup"}
-                                        or (url.path == "/api/schedule" and body.get("action") in {"save", "run", "resume"}))
-            if requires_review:
+            if post and url.path in {"/api/jobs", "/api/workflow", "/api/team/launch", "/api/swarm", "/api/followup"}:
                 with dashboard.guard:
                     plan = self.server.launch_review(url.path, body)
                     expected = plan.pop("token")
                     supplied = body.get("review")
                     if not isinstance(supplied, str) or not secrets.compare_digest(supplied.encode(), expected.encode()):
                         raise UserError("Review the current access before continuing.")
-                    if url.path == "/api/schedule":
-                        body["_reviewed_access"] = fingerprint(plan)
                     result = routes[url.path]()
-                    if url.path != "/api/schedule":
-                        job = dashboard.find(result["id"])
-                        actual = fingerprint(describe_access(dashboard.root, dashboard.config(), job))
-                        if actual != fingerprint(plan):
-                            dashboard.cancel(job["id"])
-                            raise UserError("Run access changed during launch. Review the new access before retrying.")
-                        job["reviewed_access"] = actual
-                        job["reviewed_agent_revision"] = plan["revision"]
-                        dashboard.persist()
+                    job = dashboard.find(result["id"])
+                    actual = fingerprint(describe_access(dashboard.root, dashboard.config(), job))
+                    if actual != fingerprint(plan):
+                        dashboard.cancel(job["id"])
+                        raise UserError("Run access changed during launch. Review the new access before retrying.")
+                    job["reviewed_access"] = actual
+                    job["reviewed_agent_revision"] = plan["revision"]
+                    dashboard.persist()
             else:
                 result = routes[url.path]()
             self.send(result)

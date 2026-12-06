@@ -26,9 +26,10 @@ class ModelCatalog(unittest.TestCase):
 
     def test_local_catalog_and_missing_runtime(self):
         with patch("agentctl.model_catalog.Ollama") as api:
-            api.return_value.request.return_value = {"models": [{"name": "fixture:3b"}]}
+            api.return_value.request.return_value = {"models": [{"name": "fixture:3b"}, {"name": "hosted:cloud"},
+                                                               {"name": "alias", "remote_model": "remote"}]}
             for backend in ("local", "codex-local"):
-                self.assertEqual(model_choices(backend, {})["models"][0]["id"], "fixture:3b")
+                self.assertEqual(model_choices(backend, {})["models"], [{"id": "fixture:3b", "label": "fixture:3b"}])
             api.return_value.request.assert_called_with("/api/tags")
         with self.assertRaises(UserError):
             model_choices("opencode", {"opencode_bin": "/missing-fixture-binary"})

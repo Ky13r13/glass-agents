@@ -36,7 +36,7 @@ def add_commands(sub):
         p.add_argument("--config", help="Agent definition JSON inside this project.")
     run = commands.add_parser("run", help="Run worker/check/reviewer cycles until accepted, rejected, or bounded.")
     run.add_argument("goal")
-    run.add_argument("--workflow", default="default")
+    run.add_argument("--workflow", help="Workflow name (default: default). Name swarm workflows explicitly.")
     run.add_argument("--config")
     run.add_argument("--include", action="append", default=[])
     run.add_argument("--model", help="Override models for Claude SDK agents in this run.")
@@ -263,8 +263,8 @@ def dispatch_agents(root, cfg, args):
                     raise UserError(f"Folder does not exist inside the project: {args.folder}")
                 record = prepare_feedback(root, cfg, args.task, "default", args.config, args.include, model=args.model, ask=request)
             else:
-                record = prepare_feedback(root, cfg, args.goal, args.workflow, args.config, args.include, model=args.model,
-                                          replicas=args.replicas, rounds=args.rounds)
+                record = prepare_feedback(root, cfg, args.goal, args.workflow or "default", args.config, args.include, model=args.model,
+                                          replicas=args.replicas, rounds=args.rounds, allow_swarm=args.workflow is not None)
             if args.prepare_only:
                 print_run(record)
                 print(f"No agents launched. Run with: agentctl run {record['id']}")

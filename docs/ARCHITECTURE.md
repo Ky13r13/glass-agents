@@ -1,6 +1,6 @@
 # Architecture and data flow
 
-The program separates repository evidence, selected context, execution, and verification. Scanning and default planning are deterministic; model calls happen only when the user starts a run or explicitly benchmarks a local model.
+The program separates repository evidence, selected context, execution, and verification. Scanning and default planning are deterministic; model calls happen only when the user starts a run or requests a team draft.
 
 ```mermaid
 flowchart TD
@@ -32,7 +32,7 @@ flowchart TD
 | `project.py` | File filtering, inventory, manifest-derived commands, helper recommendations, ranking, instruction discovery estimates, source snapshots. |
 | `context.py` | Bounded excerpts, nested guidance, budget estimates, packets and inclusion manifests. |
 | `runner.py` | Scripted subprocess lifecycle, event parsing, time/output limits, source audits, checkpoints, and explicit verification. |
-| `local.py` | Loopback-only Ollama API, hardware diagnostics, foreground serving, model aliases and benchmark. |
+| `local.py` | Loopback-only Ollama API and hardware diagnostics. |
 | `local_worker.py` | Isolated HTTP client process so the parent can cancel or time-bound a local request. |
 | `team.py` | Explainable planning heuristic, graph validation, dependency scheduling and exclusive writes. |
 | `cli.py` | Commands, interactive Codex launch, continuation flow, and human-readable output. |

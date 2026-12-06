@@ -1,21 +1,25 @@
 """Built-in workflow templates, expressed and run as managed-agent workflows."""
 import asyncio
-import io
 import json
-from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from test_workflows import BaseWorkspace
-from agentctl.agent_config import validate_config
+from agentctl.agent_config import prepare_feedback, validate_config
 from agentctl.agent_runtime import AgentRuntime
 from agentctl.common import UserError, new_id
-from agentctl.project import inventory
+from agentctl.project import in_scope, inventory
 from agentctl.workflows import ROLES, WORKFLOWS, catalog, prepare_template, template_config
 
 
+def load_preset(name):
+    path = Path(__file__).resolve().parents[1] / "presets" / (name + ".json")
+    return validate_config(json.loads(path.read_text(encoding="utf-8")))
+
+
 class WorkflowCatalogTests(BaseWorkspace):
-    def test_all_nine_templates_are_valid_managed_workflows(self):
-        self.assertEqual(len(catalog()), 9)
+    def test_builtin_templates_are_valid_managed_workflows(self):
+        self.assertEqual({item["name"] for item in catalog()}, {"bugfix", "code-review", "docs", "tests", "release-check"})
         for item in catalog():
             config = template_config(item["name"])
             workflow = config["workflows"][item["name"]]
@@ -29,11 +33,11 @@ class WorkflowCatalogTests(BaseWorkspace):
                 self.assertTrue(all(not a["write_scope"] for a in config["agents"].values()))
 
     def test_backtest_template_reuses_framework_and_preserves_protocol(self):
-        config = template_config("backtest-research", output_dir="deliverables/bt")
+        config = load_preset("backtest-research")
         writer = config["agents"]["experiment-run"]
         self.assertEqual(config["workflows"]["backtest-research"]["worker"], "experiment-run")
         self.assertEqual(config["workflows"]["backtest-research"]["prerequisites"], ["experiment-design"])
-        self.assertEqual(writer["write_scope"], ["deliverables/bt/**"])
+        self.assertEqual(writer["write_scope"], ["deliverables/backtest-research/{run_id}/**"])
         for text in ("EXISTING backtest/optimizer interface", "Preserve evaluator code", "Final holdout evaluation is outside"):
             self.assertIn(text, writer["instructions"])
 
@@ -53,17 +57,49 @@ class WorkflowCatalogTests(BaseWorkspace):
         self.assertEqual(asyncio.run(runtime.run_single())["status"], "completed")
         self.assertEqual(calls, ["test-plan", "doc-audit", "review"])
 
-    def test_client_outputs_have_unique_directory_and_scoped_writer(self):
-        first = template_config("client-report")["agents"]["report-write"]
-        second = template_config("client-report")["agents"]["report-write"]
-        self.assertNotEqual(first["write_scope"], second["write_scope"])
-        self.assertTrue(first["write_scope"][0].startswith("deliverables/client-report/"))
-        self.assertIn("DRAFT FOR REVIEW", first["instructions"])
+    def test_presets_validate_with_scoped_writers_and_read_only_reviewers(self):
+        for name in ("backtest-research", "bom-audit", "quote-draft", "client-report"):
+            with self.subTest(name=name):
+                config = load_preset(name)
+                workflow = config["workflows"][name]
+                for role, agent in config["agents"].items():
+                    expected = [f"deliverables/{name}/{{run_id}}/**"] if role == workflow["worker"] else []
+                    self.assertEqual(agent["write_scope"], expected)
 
-    def test_output_path_cannot_escape_or_target_internal_state(self):
-        for bad in ("../escape", "/tmp/out", ".agentctl", "foo\nbar"):
-            with self.assertRaises(UserError):
-                template_config("client-report", output_dir=bad)
+    def test_copied_presets_freeze_disjoint_output_paths_for_each_run(self):
+        source = Path(__file__).resolve().parents[1] / "presets"
+        for preset in sorted(source.glob("*.json")):
+            with self.subTest(preset=preset.stem):
+                path = self.root / preset.name
+                original = preset.read_bytes()
+                path.write_bytes(original)
+                runs = [prepare_feedback(self.root, self.cfg, "Prepare a draft", preset.stem, path)
+                        for _ in range(2)]
+                for index, run in enumerate(runs):
+                    config = json.loads((Path(run["folder"]) / "agents-config.json").read_text())
+                    writer = config["workflows"][preset.stem]["worker"]
+                    output = f"deliverables/{preset.stem}/{run['id']}"
+                    sibling = f"deliverables/{preset.stem}/{runs[1 - index]['id']}"
+                    for role, agent in config["agents"].items():
+                        self.assertIn(output, agent["instructions"])
+                        self.assertNotIn("{run_id}", agent["instructions"])
+                        self.assertEqual(agent["write_scope"], [output + "/**"] if role == writer else [])
+                    scope = config["agents"][writer]["write_scope"]
+                    self.assertTrue(in_scope(output + "/result.md", scope))
+                    self.assertFalse(in_scope(sibling + "/result.md", scope))
+                self.assertEqual(path.read_bytes(), original)
+
+    def test_cli_workflow_scope_options(self):
+        for action in (("export", "bugfix"), ("run", "bugfix", "--goal", "Fix CSV", "--dry-run")):
+            with self.subTest(action=action[0]):
+                with self.assertRaises(SystemExit) as rejected:
+                    self.cli("workflow", *action, "--output-dir", "out")
+                self.assertEqual(rejected.exception.code, 2)
+                rc, output, err = self.cli("workflow", *action, "--write-scope", "src/**")
+                self.assertEqual(rc, 0, err)
+                agents = json.loads(output)["agents"]
+                self.assertEqual(agents["implement"]["write_scope"], ["src/**"])
+                self.assertEqual(agents["review"]["write_scope"], [])
 
     def test_backend_choice_respects_runtime_limits(self):
         opencode = template_config("bugfix", "opencode", model="anthropic/example")["agents"]
@@ -145,7 +181,7 @@ class WorkflowCatalogTests(BaseWorkspace):
         self.assertEqual(calls, ["diagnose", "implement", "review"])
 
     def test_failed_prerequisite_blocks_worker_and_reviewer(self):
-        config = template_config("backtest-research")
+        config = load_preset("backtest-research")
         calls = []
 
         async def driver(runtime, actor, prompt, stack, reviewer):

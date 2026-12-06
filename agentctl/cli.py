@@ -2,16 +2,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 
 from . import __version__
 from .agent_config import run_succeeded
-from .common import Store, UserError, load_config, lock, new_id, now, project_root, read_text, require_init, safe_terminal, state_dir, write_json
+from .common import Store, UserError, load_config, lock, now, project_root, read_text, require_init, safe_terminal, state_dir
 from .context import packet_summary
-from .local import Ollama, benchmark, doctor, serve, setup_model
+from .local import Ollama, doctor
 from .project import changed_since, initialize, inventory, report, snapshot
 from .runner import checkpoint, execute_run, prepare_run, print_run, verification_state, verify
 from .workflows import catalog, prepare_template, template_config
@@ -33,10 +32,11 @@ def parser():
     scan = sub.add_parser("inspect", help="Inspect project files and recommend helpers without model calls.")
     scan.add_argument("--json", action="store_true")
     sub.add_parser("doctor", help="Report hardware, Codex, and Ollama diagnostics.")
-    st = sub.add_parser("settings", help="Show or set user-level executable paths (kept outside every project).")
+    st = sub.add_parser("settings", help="Show or set user-level executable paths and the local model default.")
     st.add_argument("--codex-bin", help="Codex command name on PATH, or an absolute path.")
     st.add_argument("--opencode-bin", help="OpenCode command name on PATH, or an absolute path.")
     st.add_argument("--claude-cli-path", help="Claude Code CLI absolute path for the Claude Agent SDK. Use '' to clear.")
+    st.add_argument("--local-model", help="Default experimental Ollama model ID. An empty value restores the project default.")
     for name in ["start", "context"]:
         s = sub.add_parser(name, help="Start a task." if name == "start" else "Prepare a context packet without calling a model.")
         s.add_argument("goal")
@@ -64,7 +64,6 @@ def parser():
         w = ws.add_parser(action)
         w.add_argument("name")
         w.add_argument("--write-scope", action="append", default=[])
-        w.add_argument("--output-dir", help="Draft output directory relative to the project.")
         w.add_argument("--backend", default="codex", choices=["codex", "opencode", "claude-sdk", "local", "codex-local"],
                        help="Runtime for the template's agents; read-only roles use Codex when OpenCode is chosen.")
         w.add_argument("--model")
@@ -72,16 +71,10 @@ def parser():
             w.add_argument("--goal", required=True)
             w.add_argument("--include", action="append", default=[])
             w.add_argument("--dry-run", action="store_true", help="Print the agent configuration without launching.")
-    models = sub.add_parser("models", help="Manage and measure a local Ollama runtime.")
+    models = sub.add_parser("models", help="Inspect the connected experimental Ollama runtime.")
     ms = models.add_subparsers(dest="model_command", required=True)
     ms.add_parser("list")
     ms.add_parser("status")
-    ms.add_parser("serve")
-    setup = ms.add_parser("setup")
-    setup.add_argument("--base")
-    setup.add_argument("--model")
-    bench = ms.add_parser("benchmark")
-    bench.add_argument("--model")
     return p
 
 
@@ -139,12 +132,12 @@ def dispatch(args):
         # Needs no project, so it still works when a project config is being migrated.
         from .common import DEFAULTS, load_user_config, save_user_settings, user_config_path
         updates = {key: value for key, value in (("codex_bin", args.codex_bin), ("opencode_bin", args.opencode_bin),
-                                                 ("claude_cli_path", args.claude_cli_path)) if value is not None}
+                                                 ("claude_cli_path", args.claude_cli_path), ("local_model", args.local_model)) if value is not None}
         values = save_user_settings(updates) if updates else load_user_config()
         print_json({"path": str(user_config_path()),
                     "codex_bin": values.get("codex_bin", DEFAULTS["codex_bin"]),
                     "opencode_bin": values.get("opencode_bin", DEFAULTS["opencode_bin"]),
-                    "claude_cli_path": values.get("claude_cli_path")})
+                    "local_model": values.get("local_model"), "claude_cli_path": values.get("claude_cli_path")})
         return 0
     if args.command == "dashboard":
         from .dashboard import serve_dashboard
@@ -157,7 +150,7 @@ def dispatch(args):
             print_json(catalog())
             return 0
         if args.workflow_command == "export" or args.dry_run:
-            print_json(template_config(args.name, args.backend, args.output_dir, args.write_scope, args.model))
+            print_json(template_config(args.name, args.backend, args.write_scope, args.model))
             print("No models launched. Copy the agents and workflow into .agentctl/agents.json to customize them.", file=sys.stderr)
             return 0
     directory = args.directory if args.directory is not None else "."
@@ -193,7 +186,7 @@ def dispatch(args):
         return 0
     if cmd == "workflow":
         with lock(state_dir(root) / "operation.lock"):
-            record = prepare_template(root, cfg, args.name, args.goal, args.backend, args.output_dir, args.write_scope,
+            record = prepare_template(root, cfg, args.name, args.goal, args.backend, args.write_scope,
                                       args.model, includes=args.include)
             record = execute_run(root, cfg, record)
         print_run(record)
@@ -201,22 +194,10 @@ def dispatch(args):
         return 0 if run_succeeded(record) else 1
     if cmd == "models":
         action = args.model_command
-        if action == "serve":
-            return serve(cfg)
-        if action == "setup":
-            print_json(setup_model(cfg, args.base, args.model))
-        elif action == "list":
+        if action == "list":
             print_json(Ollama(cfg).request("/api/tags"))
         elif action == "status":
             print_json(Ollama(cfg).request("/api/ps"))
-        elif action == "benchmark":
-            result = benchmark(cfg, args.model)
-            base = state_dir(root) if (state_dir(root) / "config.toml").exists() else Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "agentctl"
-            out = base / "benchmarks" / (new_id() + ".json")
-            write_json(out, result)
-            print_json(result)
-            print(f"Saved: {out}")
-            return 0 if result["basic_analysis_passed"] else 1
         return 0
     if not (cmd in {"start", "context"} and args.backend == "claude-sdk"):
         require_init(root)
@@ -272,7 +253,8 @@ def dispatch(args):
                 workflow = args.agent_workflow or (previous.get("agent_workflow") if cmd == "resume" else None) or "default"
                 agent_config = args.agents_config or (previous.get("agents_config_source") if cmd == "resume" and previous["backend"] == "claude-sdk" else None)
                 rec = prepare_feedback(root, cfg, goal, workflow, agent_config, args.include,
-                                       carry=carry, extra=extra, parent=parent, model=model, budget=args.budget)
+                                       carry=carry, extra=extra, parent=parent, model=model, budget=args.budget,
+                                       allow_swarm=bool(args.agent_workflow))
             else:
                 rec = prepare_run(root, cfg, goal, backend, permission, args.include, args.budget, carry, extra, parent, model)
             if cmd == "resume":
