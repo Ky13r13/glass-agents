@@ -608,7 +608,7 @@ function renderJobConnections(job) {
 }
 function renderResults(job) {
   const run = job.run || {};
-  const key = job.id + JSON.stringify([job.status, run.answer_excerpt, run.checks, run.changes, run.usage, run.loop_outcome, state.verifying]);
+  const key = job.id + JSON.stringify([job.status, run.answer_excerpt, run.checks, run.evidence, run.changes, run.usage, run.loop_outcome, state.verifying]);
   if (resultsKey === key) return;
   resultsKey = key;
   const root = $('tab-results'); root.replaceChildren();
@@ -617,6 +617,17 @@ function renderResults(job) {
   if (run.loop_outcome) infoRow(block, 'Outcome', run.loop_outcome + ' · round ' + run.loop_iteration);
   block.append(node('div', 'answer-preview', run.answer_excerpt || job.error || 'The answer appears when the task finishes.'));
   block.append(node('p', 'info-caption', 'Reported by the agent. Verification is recorded separately below.'));
+  if (run.evidence?.length) {
+    const details = node('details', 'info-block');
+    details.append(node('summary', '', 'Inspect Glass evidence at completion'));
+    for (const item of run.evidence) {
+      const location = item.check_id || (item.path && item.path + ':' + item.line);
+      const detail = [location, item.command, item.finding || item.unverified, item.excerpt, item.reason];
+      if (item.exit_code != null) detail.push('exit ' + item.exit_code);
+      infoRow(details, item.status, detail.filter(Boolean).join(' · '));
+    }
+    block.append(details);
+  }
   block.append(node('h3', '', 'Verification'));
   if ((run.checks || []).length) {
     for (const check of run.checks) {

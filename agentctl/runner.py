@@ -226,7 +226,7 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
             parse_errors += 1
             return
         kind = event.get("type", "")
-        if kind.startswith("agentctl."):
+        if backend == "claude-sdk" and kind.startswith("agentctl."):
             actor = event.get("actor", "controller")
             if kind == "agentctl.project_tool.started" and actor == "controller":
                 workflow_commands[event.get("call_id")] = {"argv": event.get("argv", []), "started": event.get("time")}
@@ -240,7 +240,7 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
                     "fingerprint": event.get("fingerprint"),
                     "source_changed_during_check": event.get("source_changed_during_check", True),
                     "log": str(Path(event.get("folder", str(folder))) / "events.jsonl"),
-                    "origin": "managed_workflow",
+                    "origin": "managed_workflow", "call_id": event.get("call_id"),
                 })
             elif kind in {"agentctl.agent.started", "agentctl.agent.completed", "agentctl.agent.failed"}:
                 ident = event.get("call_id")
@@ -260,6 +260,10 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
             elif kind == "agentctl.loop.finished":
                 record.update(loop_outcome=event.get("outcome"), loop_iteration=event.get("iteration"),
                               reported_cost_usd=event.get("reported_cost_usd"))
+                if event.get("outcome") == "blocked":
+                    record["error"] = event.get("error")
+                if "evidence" in event:
+                    record["evidence"] = event["evidence"]
                 if event.get("winner"):
                     record["swarm_winner"] = event["winner"]
             if not quiet and kind in {"agentctl.agent.started", "agentctl.review.decision", "agentctl.revision.requested", "agentctl.loop.finished",
@@ -358,6 +362,7 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
             timeout = agents["workflows"][record["agent_workflow"]]["timeout_seconds"]
             request = {"root": str(root), "folder": str(folder), "config": cfg, "agents": agents,
                        "workflow": record["agent_workflow"], "goal": record["goal"],
+                       "requirements": record.get("requirements"),
                        "context": read_text(packet), "demo": record.get("loop_demo", False)}
             write_json(request_path, request)
             if operator_access:
@@ -391,6 +396,8 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
                                 consume, stop, env, started, 8 if backend == "claude-sdk" else 3, input_data=input_data)
         record["exit_code"] = rc
         record["status"] = "completed" if rc == 0 and seen_completed and not seen_failed else "failed"
+        if record["status"] == "completed" and backend == "claude-sdk" and record.get("loop_outcome") == "blocked":
+            record["status"] = "blocked"
         if record["status"] == "failed" and not record.get("provider_error"):
             record["error"] = "Provider did not report a clean completed turn. Inspect events.jsonl and stderr.log."
         if not (folder / "answer.md").exists():
@@ -516,6 +523,8 @@ def print_run(record):
     print(f"Artifacts: {record['folder']}")
     if record.get("error"):
         print(safe_terminal(record["error"]))
+    if isinstance(record.get("provider_error"), str) and record["provider_error"].startswith("Planner needs clarification."):
+        print(safe_terminal(record["provider_error"]))
     if record.get("usage"):
         print("Provider-reported usage: " + json.dumps(record["usage"]))
     if record.get("answer_excerpt"):

@@ -290,3 +290,9 @@ Run the automated tests from this source directory:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+**Plan before building.** Newly initialized managed teams use a read-only planning lead to produce a short build plan. Glass first asks what to deliver, what is in scope, and what observable result counts as done. Workers and reviewers receive that brief with the plan. To enable it on an existing team, choose a **Planning lead** in Teams. Claude SDK and Codex support the planning role. [Configuration and handoff details](docs/REFERENCE.md#planning-before-a-managed-build)
+
+Planned workers cite a Glass command ID for test results and a repository path and line for findings. The reviewer receives the actual result or source excerpt. The final report labels stale and unverified claims. [Evidence details](docs/REFERENCE.md#evidence-for-planned-work)
+
+When evidence contradicts a planned step, a worker can return the step number, failed assumption and one citation. The planning lead can correct that step once, and the worker resumes with its partial work. [Blocked steps and plan corrections](docs/REFERENCE.md#when-a-build-step-is-wrong)

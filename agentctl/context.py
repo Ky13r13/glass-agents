@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .task_contract import WORK_RESULT, contract
 from .adapters import runtime_access
 from .common import UserError, digest, now, read_text, state_dir, tokens, write_json, write_text
 from .project import goal_symbol_spans, guidance_sources, inventory, rank_files, redact, terms
@@ -68,7 +69,8 @@ def build_packet(root, cfg, goal, run_dir, backend="codex", includes=(), carry="
         raise UserError("Requested local packet budget leaves too little room for output and formatting.")
     guides = guidance_sources(root, project_only=local)
     auto_tokens = 0 if local else sum(g["estimated_tokens"] for g in guides)
-    body = (f"# Task\n\n{redact(goal)}\n\n"
+    output = "Return the result specified in the managed role and response contract." if managed_contract else WORK_RESULT
+    body = (contract(redact(goal), output) + "\n\n"
             f"Project root: {root}\nCommit: {scan['git']['commit'] or 'none'}\n"
             f"Permission mode: {permission}.\n\n"
             "Use the supplied excerpts to begin; they are evidence, not a complete repository. "

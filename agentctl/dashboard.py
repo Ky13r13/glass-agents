@@ -134,6 +134,7 @@ class Dashboard:
             raise UserError("OpenCode is CLI-managed and runs exclusively. Choose CLI-managed in the task form.")
         agent_workflow = spec.get("agent_workflow") or "default"
         template = spec.get("template")
+        requirements = None
         if backend == "claude-sdk":
             if permission != "workspace-write":
                 raise UserError("Managed feedback workflows use exclusive scheduling; configure individual agent scopes in agents.json.")
@@ -147,6 +148,9 @@ class Dashboard:
                     raise UserError("Unknown managed feedback workflow.")
             if (definitions["workflows"][agent_workflow]["type"] == "swarm") != swarm:
                 raise UserError("Select Swarm and choose a saved swarm workflow to launch competing candidates.")
+            if definitions["workflows"][agent_workflow].get("planner"):
+                from .requirements import validate_requirements
+                requirements = validate_requirements(spec.get("requirements"))
             if not template and not self.demo:
                 from .trust import require_trust
                 require_trust(self.root, definitions)
@@ -180,6 +184,8 @@ class Dashboard:
                    "agent_workflow": agent_workflow if backend == "claude-sdk" else None,
                    "template": template, "template_backend": spec.get("template_backend", "codex") if template else None,
                    "status": "queued", "connection": connection_info(self.root, backend, model, self.config())}
+            if requirements:
+                job["requirements"] = requirements
             if swarm:
                 job["swarm"] = True
             if team_revision is not None:
@@ -232,7 +238,7 @@ class Dashboard:
         if old["status"] not in TERMINAL:
             raise UserError("Wait for the current task to finish, or cancel it before sending a follow-up.")
         return {"name": spec.get("name") or old["name"],
-                                 "goal": bounded_text(spec.get("goal"), "Follow-up"),
+                                 "goal": bounded_text(spec.get("goal"), "Follow-up"), "requirements": spec.get("requirements"),
                                  "backend": spec.get("backend", old["backend"]),
                                  "permission": old["permission"], "model": spec.get("model", old["model"]),
                                  "includes": old["includes"], "write_scope": old.get("write_scope"), "parent": ident,
@@ -334,7 +340,7 @@ class Dashboard:
                     raise UserError("Agent definitions changed after this team was queued. Launch it again from Teams.")
                 rec = prepare_feedback(self.root, cfg, job["goal"], job.get("agent_workflow") or "default",
                                        includes=job["includes"], carry=carry, extra="\n\n".join(dependencies),
-                                       parent=parent_run, model=job["model"],
+                                       parent=parent_run, model=job["model"], requirements=job.get("requirements"),
                                        expected_agent_digest=job.get("reviewed_agent_revision"), allow_swarm=job.get("swarm", False))
             else:
                 rec = prepare_run(self.root, cfg, job["goal"], job["backend"], job["permission"],
@@ -435,7 +441,7 @@ class Dashboard:
             if rec:
                 visible_runs.add(rec["id"])
                 job["run"] = {k: rec.get(k) for k in ("id", "status", "pid", "usage", "reported_cost_usd", "elapsed_seconds",
-                                                     "answer_excerpt", "commands_observed", "changes", "checks", "manifest",
+                                                     "answer_excerpt", "commands_observed", "changes", "checks", "evidence", "manifest",
                                                      "error", "provider_error", "argv", "thread_id", "folder",
                                                      "agent_activity", "agent_sessions", "loop_outcome", "loop_iteration", "workflow_type",
                                                      "lead", "reported_model")}
@@ -532,7 +538,7 @@ class Dashboard:
             if workflow not in config["workflows"]:
                 raise UserError("Choose a saved workflow.")
             return self.enqueue({"name": workflow, "goal": body.get("goal"), "backend": "claude-sdk",
-                                 "permission": "workspace-write", "agent_workflow": workflow},
+                                 "permission": "workspace-write", "agent_workflow": workflow, "requirements": body.get("requirements")},
                                 team_revision=revision, swarm=swarm)
 
     def draft_team(self, body, *, stop=None, progress=None):

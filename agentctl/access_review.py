@@ -59,7 +59,9 @@ def review(root, cfg, spec):
         scope = (spec.get("write_scope") or ["**"]) if spec.get("permission") == "workspace-write" else []
         roles.append(role(root, cfg, "Agent", backend, spec.get("model"), scope, [], []))
     trust = trust_status(root, config)
-    return {"project": str(root), "roles": roles, "revision": revision,
+    from .requirements import QUESTIONS
+    fields = {"requirement_questions": QUESTIONS} if config.get("workflows", {}).get(workflow, {}).get("planner") else {}
+    return {**fields, "project": str(root), "roles": roles, "revision": revision,
             "includes": spec.get("includes", []), "commands_approved": trust["trusted"],
             "required_checks": config.get("workflows", {}).get(workflow, {}).get("required_checks", [])}
 

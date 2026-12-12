@@ -5,6 +5,30 @@ async function reviewedRequest(route, spec) {
   if (dialog.open) throw new Error('Finish the current access review first.');
   const plan = await api('/api/access-review', {route, spec});
   if (dialog.open) throw new Error('Finish the current access review first.');
+  if (plan.requirement_questions && !spec.requirements) {
+    const intake = $('requirements-dialog');
+    if (intake.open) throw new Error('Finish the current task brief first.');
+    $('requirements-goal').textContent = spec.goal;
+    const fields = $('requirements-fields');
+    fields.replaceChildren();
+    for (const [key, question] of Object.entries(plan.requirement_questions)) {
+      const label = node('label', 'field', question);
+      const answer = document.createElement('textarea');
+      answer.name = key;
+      answer.rows = 2;
+      answer.maxLength = 800;
+      answer.required = true;
+      answer.oninput = () => answer.setCustomValidity(answer.value.trim() ? '' : 'Enter a requirement.');
+      label.append(answer);
+      fields.append(label);
+    }
+    intake.returnValue = '';
+    intake.showModal();
+    await new Promise(resolve => intake.addEventListener('close', resolve, {once: true}));
+    if (intake.returnValue !== 'continue') return null;
+    const requirements = Object.fromEntries([...fields.querySelectorAll('textarea')].map(a => [a.name, a.value.trim()]));
+    return reviewedRequest(route, {...spec, requirements});
+  }
   const content = $('access-review-content');
   content.replaceChildren(node('p', 'mono', plan.project));
   if (spec.goal) content.append(node('p', 'muted access-task', spec.goal));

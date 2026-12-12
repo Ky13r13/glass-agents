@@ -38,7 +38,7 @@ assert "--auto" not in args
 assert args[args.index("--format") + 1] == "json"
 assert sys.stdin.read() == ""
 packet = Path(args[args.index("--file") + 1]).read_text()
-assert packet.startswith("# Task")
+assert packet.startswith("INPUT:")
 print(json.dumps({"type":"step_start", "sessionID":"ses_fixture", "part":{}}), flush=True)
 if "SIM_SLEEP" in packet:
     time.sleep(10)

@@ -8,6 +8,7 @@
   const form = $('team-form');
   const workflow = $('team-workflow');
   const lead = $('team-lead');
+  const planner = $('team-planner');
   const reviewer = $('team-reviewer');
   const status = $('team-status');
   const draftSummary = $('team-draft-summary');
@@ -163,12 +164,13 @@
   }
   $('skill-more').addEventListener('click', () => { skillLimit += 20; renderSkills(); });
 
-  function renderRoles(leadName = lead.value, reviewerName = reviewer.value) {
+  function renderRoles(leadName = lead.value, reviewerName = reviewer.value, plannerName = planner.value) {
     options(lead, [['', 'Choose lead'], ...roster.map(agent => [agent.name, agent.name])], leadName);
     const eligible = roster.filter(agent => agent.name !== lead.value && !agent.write_scope.length);
     options(reviewer, [['', 'No reviewer'], ...eligible.map(agent => [agent.name, agent.name])], reviewerName);
     const prerequisites = saved.workflows[workflow.value]?.prerequisites || [];
-    const reserves = roster.filter(({name}) => name !== lead.value && name !== reviewer.value && !prerequisites.includes(name));
+    options(planner, [['', 'Skip planning'], ...roster.filter(a => ['claude-sdk', 'codex'].includes(a.backend) && !prerequisites.includes(a.name)).map(a => [a.name, a.name])], plannerName);
+    const reserves = roster.filter(({name}) => name !== lead.value && name !== reviewer.value && name !== planner.value && !prerequisites.includes(name));
     reserveAgents = new Set(reserves.map(agent => agent.name).filter(name => reserveAgents.has(name)));
     $('team-reserve-options').hidden = !lead.value || !reserves.length;
     $('team-reserves').replaceChildren(...reserves.map(({name}) => {
@@ -188,7 +190,7 @@
   function chooseWorkflow() {
     const spec = saved.workflows[workflow.value];
     $('team-workflow-new').hidden = !!workflow.value;
-    renderRoles(spec?.agent || spec?.worker || '', spec?.reviewer || '');
+    renderRoles(spec?.agent || spec?.worker || '', spec?.reviewer || '', spec?.planner || '');
     controls();
   }
 
@@ -362,7 +364,7 @@
     reserveAgents = new Set([...reserveAgents].map(renamed));
     changed();
     renderRoster();
-    renderRoles(renamed(lead.value), renamed(reviewer.value));
+    renderRoles(renamed(lead.value), renamed(reviewer.value), renamed(planner.value));
   });
   for (const [id, field] of Object.entries(fields)) {
     $(id).addEventListener('input', e => {
@@ -385,6 +387,7 @@
     showTeam(saved, workflow.value);
   });
   lead.addEventListener('change', () => { renderRoles(); changed(); });
+  planner.addEventListener('change', () => { renderRoles(); changed(); });
   reviewer.addEventListener('change', () => { renderRoles(); changed(); });
   $('team-workflow-name').addEventListener('input', changed);
 
@@ -423,7 +426,7 @@
     $('team-edit-title').textContent = 'Edit team';
     $('team-workflow-new').hidden = false;
     $('team-workflow-name').value = result.workflow.name;
-    renderRoles(result.workflow.lead, result.workflow.reviewer);
+    renderRoles(result.workflow.lead, result.workflow.reviewer, result.workflow.lead);
     changed();
     promptDraft = true;
     draftSummary.textContent = result.summary + ' Review the draft, then save it before launching.';
@@ -531,7 +534,7 @@
     controls();
     try {
       const result = await api('/api/team', {revision: saved.revision, agents: roster,
-        workflow: inLibrary ? null : {name, lead: lead.value, reviewer: reviewer.value,
+        workflow: inLibrary ? null : {name, lead: lead.value, reviewer: reviewer.value, planner: planner.value,
           reserve_agents: [...reserveAgents], excluded_agents: [...excludedAgents]}});
       const preserved = active?.name;
       showTeam(result, name);

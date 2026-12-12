@@ -420,6 +420,10 @@ class ClaudeSDKClient:
     async def query(self, prompt): return None
     async def receive_response(self):
         cls = type(self)
+        if getattr(self.options, "permission_mode", None) == "plan":
+            assert "mcp__agentctl__write_file" not in self.options.allowed_tools
+            yield ResultMessage({"plan": "Run the scoped fixture and review its result."})
+            return
         if "decision" in self.options.output_format["schema"]["properties"]:
             cls.reviews += 1
             yield ResultMessage({"decision": "revise" if cls.reviews == 1 else "accept", "feedback": "Fixture review"})
@@ -435,7 +439,7 @@ class ClaudeSDKClient:
                     await asyncio.sleep(0.025)
                 else:
                     raise RuntimeError("Fixture timed out waiting for the access update.")
-            yield ResultMessage({"summary": "Fixture completed.", "artifacts": []})
+            yield ResultMessage({"summary": "Fixture completed.", "artifacts": [], "claims": []})
 """, encoding="utf-8")
         manager = Dashboard(project)
         self.addCleanup(manager.close)
@@ -452,7 +456,9 @@ class ClaudeSDKClient:
                 time.sleep(0.025)
 
         with patch.dict(os.environ, {"PYTHONPATH": str(self.root)}):
-            job = manager.enqueue({"goal": "Run a controlled scope fixture", "backend": "claude-sdk",
+            job = manager.enqueue({"goal": "Run a controlled scope fixture",
+                                   "requirements": {"deliverable": "Scope report", "boundary": "Fixture only",
+                                                    "acceptance": "Second worker has read-only access."}, "backend": "claude-sdk",
                                    "permission": "workspace-write"})
             wait_until((project / ".agentctl" / "fixture-ready").exists)
             with self.assertRaisesRegex(UserError, "Invalid run access token"):

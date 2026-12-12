@@ -34,9 +34,9 @@ cwd = Path(args[args.index("--cd") + 1])
 assert args[args.index("--sandbox") + 1] in ("read-only", "workspace-write")
 assert "features.multi_agent=false" in args
 assert "--dangerously-bypass-approvals-and-sandbox" not in args
-assert text.startswith("# Task")
+assert text.startswith("INPUT:")
 trace = os.environ.get("AGENTCTL_TEST_TRACE")
-ident = text.splitlines()[2]
+ident = text.splitlines()[0].removeprefix("INPUT: ")
 def log(stage):
     if trace:
         with open(trace, "a") as f:

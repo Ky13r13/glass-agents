@@ -59,7 +59,7 @@ def opencode_command(cfg, root, packet, permission, model=None):
     if model:
         cmd += ["--model", model]
     # No auto-approval flags. Existing OpenCode permissions remain authoritative.
-    return cmd + ["Carry out the task in the attached agentctl context packet. Do not start nested agents."]
+    return cmd + ["INPUT: Attached Glass context packet.\nOUTPUT: Complete the assignment and return the result specified in its contract."]
 
 
 def public_url(value):
@@ -274,6 +274,12 @@ def agentctl_summary(event, kind):
     if kind == "agentctl.message.sent":
         return {"kind": "message", "label": actor + " → " + str(event.get("recipient")),
                 "text": str(event.get("message", ""))}
+    if kind == "agentctl.worker.blocked":
+        return {"kind": "message", "label": f"{actor} · blocked on step {event['step']}",
+                "text": str(event["assumption"])}
+    if kind == "agentctl.plan.revised":
+        return {"kind": "message", "label": f"{actor} · corrected step {event['line']}",
+                "text": str(event["after"]), "detail": str(event["before"])}
     if kind == "agentctl.revision.requested":
         return {"kind": "message", "label": label, "text": str(event.get("feedback", ""))[:16000]}
     if kind.endswith(".failed") or kind == "agentctl.scope.violation":

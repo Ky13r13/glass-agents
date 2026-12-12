@@ -125,11 +125,10 @@ def draft_team(goal, mode, backends, config, cfg, stop, *, provider="codex", mod
         role["required"].append("project_tools")
     schema = object_shape(summary=STRING, lead=STRING, reviewer=STRING, agents={"type": "array", "items": role})
     guidance = files("agentctl").joinpath("skills", "DRAFT-SKILL.md").read_text(encoding="utf-8")
-    prompt = (f"{guidance}\nExecution mode: {mode}. Read-only mode requires all scopes to be empty. "
+    prompt = (f"INPUT: {goal}\nOUTPUT: A team proposal matching the supplied schema.\n{guidance}\nExecution mode: {mode}. Read-only mode requires all scopes to be empty. "
               f"Choose 1 to {limit} agents, reachable within {LIMITS['max_depth'] - 1} delegation hops.\n"
               f"Relevant skills and resources: {json.dumps(skills, ensure_ascii=False)}\n"
-              f"Configured project tools: {json.dumps(tools, ensure_ascii=False)}\n"
-              f"Operator task: {json.dumps(goal, ensure_ascii=False)}")
+              f"Configured project tools: {json.dumps(tools, ensure_ascii=False)}")
     with TemporaryDirectory(prefix="agentctl-team-draft-") as folder:
         root = Path(folder)
         output = root / "proposal.json"

@@ -144,3 +144,50 @@ No automatic retries occur. Merges happen only through a swarm's explicit integr
 - [Ollama loaded model listing](https://docs.ollama.com/api/ps)
 
 Interfaces were checked on 2026-10-01. The package records installed versions through `doctor`; compatibility should be rechecked when updating either runtime.
+
+### Planning before a managed build
+
+In Teams, select a **Planning lead** and a **Build lead**. In a single or feedback workflow in `.agentctl/agents.json`, set `"planner": "advisor"` to use the configured advisor for planning. The build role is `agent` for single workflows and `worker` for feedback workflows. The two phases may use different providers or fresh invocations of the same agent. Newly initialized projects use the advisor to plan the default workflow. Existing saved workflows enable planning when a planner is assigned.
+
+Before planning, Glass asks what to deliver, the scope and constraints, and what observable result counts as done. The dashboard collects the answers before access review. The interactive CLI asks for missing answers. Scripts can supply all three flags:
+
+~~~bash
+agentctl agents run "Fix CSV quoting" \
+  --deliverable "An exporter that quotes embedded commas." \
+  --boundary "CSV export only. Preserve the public API." \
+  --acceptance "A field containing a comma round-trips through the CSV reader unchanged."
+~~~
+
+Answers apply to this run and stay available to the planning lead, builder, and reviewer through revisions. If a material decision remains open, the planner can return a clarification question. Update the brief and launch again.
+
+The planner uses Claude SDK Plan mode or a Codex app-server with native Plan collaboration support. Glass requests a read-only planning invocation with no Glass write, delegation, or project-command tools. Planning consumes one agent call from the same run budget. A failed planning call, an empty plan, or a plan over 3,200 characters stops the build. The accepted plan text is stored in the run's `loop/plan.md` and supplied to the build lead and reviewer on every iteration. Configured checks still run against the workspace.
+
+Glass assignments begin with `INPUT:` and `OUTPUT:`. A peer brief can specify its own deliverable, for example:
+
+~~~
+INPUT: Inspect src/export.py for how it handles a comma in a field.
+OUTPUT: Identify the quoting function and its test coverage.
+ACCEPTANCE: Cite the function path and the comma-field test, or report the missing case.
+~~~
+
+Workflows with a planning lead require INPUT, OUTPUT and ACCEPTANCE before dispatching a peer. Legacy workflows wrap plain-text peer requests in the standard evidence-reporting contract. Each peer receives its own assignment and relevant repository excerpts.
+
+#### Evidence for planned work
+
+Workers return a short account and up to twelve evidence references. For a test result, cite the `call_id` returned by a Glass project command as `{"check_id":"<call_id>"}`. Glass resolves that ID within the run and reports the actual command, exit code, output-contract result and freshness against scanned project files. Required checks run after the worker and are included automatically. Reviewers can inspect the recorded output by ID.
+
+For a repository finding, return `{"finding":"The exporter joins fields with commas","path":"src/export.py","line":2}`. Glass checks the path against scanned files, reads the cited line and pins the file hash. The reviewer receives the excerpt to judge whether it supports the interpretation. Missing evidence, including an external source Glass did not inspect, can be reported as `{"unverified":"Reason or outstanding claim"}`.
+
+The final answer lists Glass evidence separately from the worker’s unverified account. A missing reference stays unverified. A changed source or stale check is marked stale. Review acceptance and successful checks have their usual meanings.
+
+#### When a build step is wrong
+
+A planned worker or delegated peer can stop at the first conflicting assumption. It returns a short summary of partial work and exactly one blocker in its claims array, for example:
+
+~~~json
+{"step":2,"blocked":"Step 2 assumes the CLI calls old_export.py.","evidence":{"finding":"The CLI imports the CSV writer here.","path":"src/cli.py","line":14}}
+~~~
+
+The evidence may also be a Glass project-command `check_id`. Glass checks the citation against the current scanned workspace, then calls the planning lead in read-only Plan mode. The lead receives the affected instruction, the worker’s observation, the operator’s requirements and the build scope. Glass replaces only that numbered line in `loop/plan.md` and sends the build lead back to the current workspace. Partial edits are preserved. Required checks and review run after the worker returns its result.
+
+Each step allows one automatic correction per run. A repeated blocker on the same step, missing or stale evidence, or a planning question stops the run as `blocked`. Existing agent-call, time, tool and cost limits apply throughout. The run report shows the corrected steps or the unresolved assumption. The before-and-after text and cited evidence are recorded in `loop/state.json`.

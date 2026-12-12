@@ -32,6 +32,7 @@ async def run(request, stop):
     runtime = factory(Path(request["root"]), request["config"], Path(request["folder"]), agents,
                       request["workflow"], request["goal"], request["context"], stop, emit, driver)
     if kind != "swarm":
+        runtime.requirements = request.get("requirements")
         runtime.operator_access = request.get("operator_access")
     state = await (runtime.run_single() if kind == "single" else runtime.run())
     if state["status"] in {"failed", "cancelled"}:

@@ -182,7 +182,8 @@
         </div>
         <section id="team-roles" aria-label="Team roles">
           <div class="team-roles">
-            <label class="field">Lead agent<select id="team-lead"></select></label>
+            <label class="field">Planning lead<select id="team-planner"></select></label>
+            <label class="field">Build lead<select id="team-lead"></select></label>
             <label class="field">Reviewer <span class="optional">optional</span><select id="team-reviewer"></select></label>
           </div>
           <details class="role-resources" id="team-reserve-options" hidden>
@@ -249,6 +250,15 @@
   </form>
 </dialog>
 <dialog id="artifact-dialog"><div class="modal-heading"><h2 id="artifact-title">Artifact</h2><button class="icon-button" data-close="artifact-dialog" aria-label="Close">×</button></div><pre id="artifact-text"></pre></dialog>
+<dialog id="requirements-dialog" aria-labelledby="requirements-title">
+  <form method="dialog">
+    <div class="modal-heading"><h2 id="requirements-title">Define the task before planning</h2></div>
+    <p id="requirements-goal" class="muted"></p>
+    <div id="requirements-fields"></div>
+    <div class="modal-footer"><button class="button secondary" value="cancel" formnovalidate>Cancel</button>
+      <button class="button primary" value="continue">Review access</button></div>
+  </form>
+</dialog>
 <dialog id="access-review-dialog" aria-labelledby="access-review-title">
   <form method="dialog">
     <div class="modal-heading"><h2 id="access-review-title">Review access</h2></div>

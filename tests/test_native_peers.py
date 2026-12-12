@@ -39,7 +39,7 @@ if codex:
             response = {"turn": {"final": {"decision": "accept", "feedback": "Checked the received evidence."}}}
     elif "Turn 1." in contract:
         assert "Assigned by: worker\n" in contract and "Which text should I use?" in contract
-        assert packet.splitlines()[2] == "Which text should I use?"
+        assert packet.splitlines()[0] == "INPUT: Which text should I use?"
         assert "turn" in schema["properties"]
         response = {"turn": {"send_message": {"agent": "worker", "message": "Use lowercase."}}}
     else:

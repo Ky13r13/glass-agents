@@ -32,6 +32,11 @@ async def accept_driver(runtime, actor, prompt, stack, reviewer):
     return {"decision":"accept","feedback":"Reviewed actual supplied evidence."} if reviewer else {"summary":"Reported result.","artifacts":[]}
 
 
+BRIEF = {"deliverable": "Inspection report", "boundary": "Project source only",
+         "acceptance": "Identify the export entry point and cite its path."}
+BRIEF_FLAGS = [arg for key, value in BRIEF.items() for arg in ("--" + key, value)]
+
+
 class RuntimeWorkspace(BaseWorkspace):
     def make_runtime(self, driver=accept_driver, config=None):
         config = validate_config(config or starter_config())
@@ -256,8 +261,8 @@ class ManagedAgents(RuntimeWorkspace):
                     await rt.tool("worker", "call_agent",
                                   {"agent": "advisor", "task": "x" * (PEER_TASK_LIMIT + 1)}, stack)
                 return await rt.tool("worker", "call_agent", {"agent": "advisor", "task": narrow_task}, stack)
-            self.assertIn(f"Your task: {narrow_task}", prompt)
-            self.assertIn("# Task\n\n" + narrow_task, prompt)
+            self.assertTrue(prompt.startswith(f"INPUT: {narrow_task}\nOUTPUT:"))
+            self.assertIn("Current project evidence:", prompt)
             self.assertNotIn(broad_goal, prompt)
             return {"summary": "Checked quoting.", "artifacts": []}
 
@@ -413,13 +418,13 @@ class ManagedAgents(RuntimeWorkspace):
 
     def test_prepared_run_rejects_mutated_source_and_frozen_agent_definitions(self):
         initialize_agents(self.root)
-        record=prepare_feedback(self.root,self.cfg,"Inspect project")
+        record=prepare_feedback(self.root,self.cfg,"Inspect project",requirements=BRIEF)
         path=Path(record["agents_config_source"])
         config=json.loads(path.read_text());config["agents"]["worker"]["instructions"]="Changed"
         write_json(path,config)
         with self.assertRaisesRegex(UserError,"definitions changed"):
             execute_run(self.root,self.cfg,record,quiet=True)
-        record=prepare_feedback(self.root,self.cfg,"Inspect project")
+        record=prepare_feedback(self.root,self.cfg,"Inspect project",requirements=BRIEF)
         Path(record["folder"],"agents-config.json").write_text("{}")
         with self.assertRaisesRegex(UserError,"modified"):
             execute_run(self.root,self.cfg,record,quiet=True)
@@ -428,7 +433,7 @@ class ManagedAgents(RuntimeWorkspace):
         self.assertEqual(self.cli("agents","init")[0],0)
         with patch("agentctl.runner.stream_process",side_effect=AssertionError("must not execute")):
             self.assertEqual(self.cli("agents","validate")[0],0)
-            rc,output,err=self.cli("agents","run","Inspect the project","--prepare-only")
+            rc,output,err=self.cli("agents","run","Inspect the project","--prepare-only",*BRIEF_FLAGS)
         self.assertEqual(rc,0,err)
         record=Store(self.root).get()
         rc,output,err=self.cli("agents","message",record["id"],"--to","advisor","--text","Focus on interfaces")
@@ -439,7 +444,7 @@ class ManagedAgents(RuntimeWorkspace):
 
     def test_start_context_supports_claude_sdk_without_launching_it(self):
         initialize_agents(self.root)
-        rc,output,err=self.cli("start","Inspect the project","--backend","claude-sdk","--prepare-only")
+        rc,output,err=self.cli("start","Inspect the project","--backend","claude-sdk","--prepare-only",*BRIEF_FLAGS)
         self.assertEqual(rc,0,err)
         record=Store(self.root).get()
         self.assertEqual(record["agent_workflow"],"default")
@@ -473,7 +478,7 @@ class ManagedAgents(RuntimeWorkspace):
         try:
             self.assertIn("default",manager.state()["managed"]["workflows"])
             with manager.guard:
-                job=manager.enqueue({"goal":"Test pending managed workflow","backend":"claude-sdk","permission":"workspace-write"})
+                job=manager.enqueue({"goal":"Test pending managed workflow","requirements":BRIEF,"backend":"claude-sdk","permission":"workspace-write"})
                 manager.cancel(job["id"])
             self.assertEqual(manager.find(job["id"])["agent_workflow"],"default")
             with self.assertRaises(UserError):
@@ -482,7 +487,7 @@ class ManagedAgents(RuntimeWorkspace):
 
     def test_dashboard_observes_cli_runs_and_queues_operator_messages(self):
         initialize_agents(self.root)
-        record=prepare_feedback(self.root,self.cfg,"Work launched from a terminal")
+        record=prepare_feedback(self.root,self.cfg,"Work launched from a terminal",requirements=BRIEF)
         record.update(status="running",agent_activity={"call-1":{"name":"worker","backend":"claude-sdk","status":"running"}})
         Store(self.root).save(record)
         manager=Dashboard(self.root,self.cfg)

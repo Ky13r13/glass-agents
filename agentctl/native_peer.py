@@ -17,7 +17,7 @@ from .adapters import event_summary
 from .agent_config import validate_value
 from .agent_runtime import BudgetReached, clean, object_schema, read_mail, steps
 from .common import Store, UserError, digest, new_id, read_text, write_json, write_text
-from .delegation import PeerTaskTooLarge
+from .delegation import InvalidPeerTask
 from .processes import run_process_thread
 from .runner import execute_run, prepare_run
 from .tool_broker import NATIVE_FILE_TOOLS, ToolSession, bridge_command, uses_mcp
@@ -26,7 +26,7 @@ from .tool_broker import NATIVE_FILE_TOOLS, ToolSession, bridge_command, uses_mc
 def turn_schema(runtime, actor, final_schema):
     tools = runtime.tool_definitions(actor)
     choices = [object_schema({"final": final_schema}, ["final"])]
-    for name in ("list_agents", "send_message", "call_agent", "read_skill", "read_skill_page"):
+    for name in ("list_agents", "send_message", "call_agent", "read_skill", "read_skill_page", "list_tool_results", "get_tool_result"):
         if name in tools:
             schema = tools[name][1]
             if name == "call_agent":
@@ -108,7 +108,7 @@ async def mcp_call(runtime, actor, goal, prompt, stack, final_schema, call_id):
     agent = runtime.agent_spec(actor)
     tools = sorted(name for name in runtime.tool_definitions(actor) if name not in NATIVE_FILE_TOOLS)
     limit = runtime.workflow["max_turns_per_agent"]
-    role = f"{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n{prompt}\n"
+    role = f"{prompt}\n{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n"
     if agent["peers"]:
         roster = {name: runtime.agent_spec(name)["backend"] for name in agent["peers"]}
         role += f"\nAssigned peers: {json.dumps(roster)}."
@@ -146,7 +146,7 @@ async def native_call(runtime, actor, goal, prompt, stack, final_schema, reviewe
     response_format = "Return only JSON matching the supplied output schema."
     if agent["backend"] not in {"local", "codex-local"}:
         response_format = f"Return only JSON matching this schema:\n{json.dumps(schema)}"
-    role = f"{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n{prompt}\n{response_format}"
+    role = f"{prompt}\n{agent['instructions']}\nWrite scope: {json.dumps(agent['write_scope'])}\n{response_format}"
     if agent["project_tools"]:
         specs = {name: {field: runtime.config["tools"][name][field] for field in ("description", "input_schema")}
                  for name in agent["project_tools"]}
@@ -187,7 +187,7 @@ async def native_call(runtime, actor, goal, prompt, stack, final_schema, reviewe
                 raise UserError("Project command arguments must be valid JSON.") from exc
         try:
             result = await runtime.tool(actor, operation, args, stack)
-        except PeerTaskTooLarge as exc:
+        except InvalidPeerTask as exc:
             history.append(f"{operation} rejected: {exc}")
             continue
         if operation in {"read_skill", "read_skill_page"}:

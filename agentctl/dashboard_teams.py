@@ -46,7 +46,7 @@ def team_state(root):
                     "tool_transport": agent["tool_transport"], **{field: agent.get(field) for field in EDITABLE}}
                    for name, agent in config["agents"].items()],
         "workflows": {name: {"members": workflow_members(config, name),
-                             **{key: spec[key] for key in ("type", "agent", "worker", "reviewer", "prerequisites",
+                             **{key: spec[key] for key in ("type", "agent", "worker", "reviewer", "planner", "prerequisites",
                                                          "reserve_agents", "excluded_agents", "candidates", "critics",
                                                          "max_rounds", "apply_winner")
                                 if key in spec}}
@@ -125,6 +125,10 @@ def save_team(root, body):
         for key in ("reserve_agents", "excluded_agents"):
             if key in workflow:
                 definition[key] = workflow[key]
+        if "planner" in workflow:
+            definition.pop("planner", None)
+            if workflow["planner"]:
+                definition["planner"] = workflow["planner"]
         excluded = definition.get("excluded_agents", [])
         if isinstance(excluded, list) and "prerequisites" in definition:
             definition["prerequisites"] = [agent for agent in definition["prerequisites"] if agent not in excluded]

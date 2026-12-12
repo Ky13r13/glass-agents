@@ -11,8 +11,8 @@ DECISION_FIELDS = {
     "reason": {"type": "string", "description": f"One concrete reason in up to {DECISION_REASON_LIMIT} characters."},
 }
 PEER_TASK_BRIEF = (
-    f"One assignment of up to {PEER_TASK_LIMIT} characters. State one outcome, the relevant "
-    "files, component, or question, and what evidence or artifact to return."
+    f"One assignment of up to {PEER_TASK_LIMIT} characters. Start with INPUT: scoped task and OUTPUT: required result. State one outcome, the relevant "
+    "files, component, or question, and what evidence or artifact to return. For planned work, finish with ACCEPTANCE: one observable completion condition."
 )
 DELEGATION_POLICY = (
     "Before delegating, decide whether to handle the work yourself, assign one focused slice, or split it. "
@@ -28,17 +28,29 @@ DELEGATION_POLICY = (
 )
 
 
-class PeerTaskTooLarge(UserError):
+class InvalidPeerTask(UserError):
+    """A brief can be corrected before dispatch."""
+
+
+class PeerTaskTooLarge(InvalidPeerTask):
     """The lead can narrow this request and submit it on a later turn."""
 
 
-def bound_peer_task(task):
+def bound_peer_task(task, *, require_contract=False):
     task = task.strip()
     if len(task) > PEER_TASK_LIMIT:
         raise PeerTaskTooLarge(
             f"Peer assignment has {len(task)} characters. Limit it to {PEER_TASK_LIMIT} characters "
             "and send one focused slice with its scope and expected result."
         )
+    if require_contract or task.startswith(("INPUT:", "OUTPUT:")) or "\nOUTPUT:" in task:
+        inputs, marker, output = task.partition("\nOUTPUT:")
+        if not (inputs.startswith("INPUT:") and inputs[6:].strip() and marker and output.strip()):
+            raise InvalidPeerTask("Supply both INPUT: scoped task and OUTPUT: expected result on separate lines.")
+    if require_contract:
+        deliverable, separator, condition = output.partition("\nACCEPTANCE:")
+        if not (deliverable.strip() and separator and condition.strip()):
+            raise InvalidPeerTask("Supply OUTPUT: deliverable followed by ACCEPTANCE: observable completion condition.")
     return task
 
 

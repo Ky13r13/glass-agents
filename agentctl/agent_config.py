@@ -251,8 +251,13 @@ def validate_config(supplied):
             validate_swarm(name, workflow, agents)
         else:
             raise UserError(f"Workflow {name} type must be feedback, single, or swarm.")
+        if "planner" in workflow:
+            planner = workflow["planner"]
+            if (kind == "swarm" or not valid_name(planner) or planner not in agents
+                    or agents[planner]["backend"] not in {"claude-sdk", "codex"}):
+                raise UserError(f"Workflow {name} planner must be a Claude SDK or Codex agent in a single or feedback workflow.")
         prerequisites = workflow.get("prerequisites", [])
-        main_roles = (workflow.get("agent"), workflow.get("worker"), workflow.get("reviewer"))
+        main_roles = (workflow.get("agent"), workflow.get("worker"), workflow.get("reviewer"), workflow.get("planner"))
         if (not isinstance(prerequisites, list) or (kind == "swarm" and prerequisites)
                 or any(not isinstance(a, str) or a not in agents or a in main_roles or agents[a]["write_scope"]
                        for a in prerequisites) or len(set(prerequisites)) != len(prerequisites)):
@@ -408,6 +413,7 @@ def initialize_agents(root):
     if path.exists():
         return {"path": str(path), "created": False, "message": "Existing agent definitions preserved."}
     config = starter_config()
+    config["workflows"]["default"]["planner"] = "advisor"
     write_json(path, config)
     ignore = state_dir(root) / ".gitignore"
     if ignore.is_file() and not ignore.is_symlink() and read_text(ignore) == "*\n":
@@ -452,6 +458,8 @@ def workflow_members(config, name):
         pending = [workflow["agent"]]
     else:
         pending = [workflow["worker"], workflow["reviewer"]]
+    if workflow.get("planner"):
+        pending.append(workflow["planner"])
     pending.extend(workflow.get("prerequisites", []))
     agents = workflow_agents(config["agents"], workflow)
     members = set()
@@ -464,7 +472,8 @@ def workflow_members(config, name):
 
 
 def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=(), demo=False, carry="", extra="", parent=None, model=None, budget=None,
-                     ask=None, replicas=None, rounds=None, template=None, expected_agent_digest=None, allow_swarm=True):
+                     ask=None, replicas=None, rounds=None, template=None, expected_agent_digest=None, allow_swarm=True,
+                     requirements=None, interactive_requirements=False):
     from .runner import prepare_run
     if template is not None:
         # A built-in template is Glass-owned and defines no project commands, so it needs no approval.
@@ -493,6 +502,11 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
             spec["stable_rounds"] = min(spec["stable_rounds"], rounds)
         config = validate_config(config)
     spec = config["workflows"][workflow].copy()
+    if spec.get("planner"):
+        from .requirements import validate_requirements
+        requirements = validate_requirements(requirements, interactive=interactive_requirements)
+    elif requirements:
+        raise UserError("Requirements flags apply to workflows with a planning lead.")
     available = exclude_agents(config["agents"], spec.pop("excluded_agents", []))
     config["agents"] = {name: available[name] for name in workflow_members(config, workflow)}
     config["workflows"] = {workflow: spec}
@@ -517,5 +531,7 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
                   agents_config_sha256=expected_agent_digest or digest(read_text(source)), frozen_agents_sha256=digest(read_text(frozen)),
                   agent_names=list(config["agents"]), lead=lead_identity(root, cfg, config, workflow), loop_demo=demo)
     from .common import Store
+    if requirements:
+        record["requirements"] = requirements
     Store(root).save(record)
     return record

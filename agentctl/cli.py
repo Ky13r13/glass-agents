@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import __version__
+from . import __version__, requirements
 from .adapters import codex_search_mode
 from .agent_config import run_succeeded
 from .common import Store, UserError, load_config, lock, now, project_root, read_text, require_init, safe_terminal, state_dir
@@ -81,6 +81,7 @@ def parser():
 
 
 def add_run_flags(p, resume=False):
+    requirements.add_arguments(p)
     p.add_argument("--backend", choices=["codex", "opencode", "local", "codex-local", "claude-sdk"], default=None if resume else "codex")
     p.add_argument("--agent-workflow", default=None, help="Managed feedback workflow from project agents.json (Claude SDK backend).")
     p.add_argument("--agents-config", help="Project-relative managed agent configuration JSON.")
@@ -95,7 +96,7 @@ def add_run_flags(p, resume=False):
 def interactive(root, cfg, record):
     if record["backend"] != "codex":
         raise UserError("Interactive mode currently supports hosted Codex only.")
-    prompt = f"Read {record['folder']}/PACKET.md and carry out the task it describes. Do not launch nested agents."
+    prompt = f"INPUT: {record['folder']}/PACKET.md\nOUTPUT: Complete the task and return the deliverable specified in that packet."
     cmd = [cfg["codex_bin"], "--cd", str(root), "--sandbox", record["permission"], "-c", "features.multi_agent=false",
            "-c", codex_search_mode(cfg, "codex")]
     if record.get("model"):
@@ -259,8 +260,11 @@ def dispatch(args):
                 agent_config = args.agents_config or (previous.get("agents_config_source") if cmd == "resume" and previous["backend"] == "claude-sdk" else None)
                 rec = prepare_feedback(root, cfg, goal, workflow, agent_config, args.include,
                                        carry=carry, extra=extra, parent=parent, model=model, budget=args.budget,
-                                       allow_swarm=bool(args.agent_workflow))
+                                       allow_swarm=bool(args.agent_workflow), requirements=requirements.from_cli(args),
+                                       interactive_requirements=True)
             else:
+                if requirements.from_cli(args):
+                    raise UserError("Requirements flags apply to workflows with a planning lead.")
                 rec = prepare_run(root, cfg, goal, backend, permission, args.include, args.budget, carry, extra, parent, model)
             if cmd == "resume":
                 rec["objective"] = objective

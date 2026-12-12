@@ -99,7 +99,8 @@ async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
         "tools": research_tools, "mcp_servers": servers, "strict_mcp_config": True,
         "allowed_tools": allowed, "can_use_tool": permission,
         "setting_sources": [], "cwd": str(runtime.root),
-        "system_prompt": agent["instructions"] + guidance,
+        "system_prompt": ("INPUT: The Glass assignment and project evidence.\nOUTPUT: The requested structured result.\n"
+                          + agent["instructions"] + guidance),
         "max_budget_usd": remaining_cost,
         "output_format": {"type": "json_schema", "schema": schema},
         "hooks": {"PreToolUse": [HookMatcher(hooks=[before_tool])],
@@ -107,6 +108,8 @@ async def sdk_call(runtime, actor, prompt, stack, schema, call_id=None):
                   "PostToolUseFailure": [HookMatcher(hooks=[after_tool])]},
         "stderr": lambda text: runtime.emit("sdk.diagnostic", actor, text=str(text)[:8000]),
     }
+    if runtime.state["agent_activity"].get(call_id, {}).get("phase") == "plan":
+        kwargs["permission_mode"] = "plan"
     if turn_limit is not None:
         kwargs["max_turns"] = turn_limit
     if agent.get("model"):

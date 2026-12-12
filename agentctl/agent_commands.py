@@ -9,6 +9,7 @@ import time
 
 from .agent_config import initialize_agents, load_agents, prepare_feedback, run_succeeded
 from .agent_runtime import read_mail, send_mail
+from . import requirements
 from .common import Store, UserError, lock, read_text, require_init, safe_terminal, state_dir
 from .project import ensure_initialized
 from .runner import execute_run, print_run
@@ -36,6 +37,7 @@ def add_commands(sub):
         p.add_argument("--config", help="Agent definition JSON inside this project.")
     run = commands.add_parser("run", help="Run worker/check/reviewer cycles until accepted, rejected, or bounded.")
     run.add_argument("goal")
+    requirements.add_arguments(run)
     run.add_argument("--workflow", help="Workflow name (default: default). Name swarm workflows explicitly.")
     run.add_argument("--config")
     run.add_argument("--include", action="append", default=[])
@@ -264,7 +266,8 @@ def dispatch_agents(root, cfg, args):
                 record = prepare_feedback(root, cfg, args.task, "default", args.config, args.include, model=args.model, ask=request)
             else:
                 record = prepare_feedback(root, cfg, args.goal, args.workflow or "default", args.config, args.include, model=args.model,
-                                          replicas=args.replicas, rounds=args.rounds, allow_swarm=args.workflow is not None)
+                                          replicas=args.replicas, rounds=args.rounds, allow_swarm=args.workflow is not None,
+                                          requirements=requirements.from_cli(args), interactive_requirements=True)
             if args.prepare_only:
                 print_run(record)
                 print(f"No agents launched. Run with: agentctl run {record['id']}")
