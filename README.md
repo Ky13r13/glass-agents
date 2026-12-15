@@ -6,6 +6,8 @@ Glass is a local agent dashboard for **Claude Agent SDK, Codex, OpenCode, and Ol
 
 The [architecture guide](docs/ARCHITECTURE.md) follows a bug fix from the launch request to the files and check results Glass saves. It includes a dry run you can try without signing in to a provider.
 
+The [autonomous engineering roadmap](docs/ROADMAP.md) starts with a dependable handoff to a human reviewer. For a finished planned feedback run, choose **Results → Check readiness** or run `agentctl readiness RUN_ID`. Glass compares the final review and required checks with the current project. It explains missing or stale evidence without running commands or contacting a model. See the [worked example](docs/REFERENCE.md#readiness-for-human-review).
+
 ## Open the dashboard
 
 If the browser stays on the sign-in page, allow cookies for 127.0.0.1 and paste the newest complete link including `?token=…` into the address bar.
@@ -294,7 +296,7 @@ See [Workflow agents](docs/WORKFLOW_AGENTS.md) for commands and [Automation and 
 - [Linux and GTX 1050 Ti setup](docs/LINUX_SETUP.md)
 - [Architecture, data flow, and run evidence](docs/ARCHITECTURE.md)
 - [Configuration and command reference](docs/REFERENCE.md)
-- [Implemented scope and roadmap](docs/ROADMAP.md)
+- [Autonomous engineering roadmap and exit tests](docs/ROADMAP.md)
 - [Validation record](docs/VALIDATION.md)
 
 Run the automated tests from this source directory:

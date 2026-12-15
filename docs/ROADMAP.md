@@ -1,44 +1,79 @@
-# Scope and development roadmap
+# Glass roadmap for autonomous engineering
 
-## Implemented in 0.1.0
+**Product goal** — Give Glass a repository, an objective, boundaries and observable acceptance criteria. It should produce a reviewable change with current evidence, or stop with a precise question and a safe way to continue.
 
-- Dependency-free Linux CLI and single-file zipapp installer.
-- Repository scanning with Git ignore handling, exclusions and source hashes.
-- Existing-guidance preservation and minimal helper creation.
-- Explanation of which additional Markdown documents would help.
-- Task-relevant excerpts, explicit includes, instruction estimates and manifests.
-- Hosted Codex scripted and interactive launch paths.
-- Scripted JSON event capture, usage, time/output limits, process cancellation and failure detection.
-- SQLite run records, explicit check evidence, stale-check detection, handoff and compact continuation.
-- Deterministic task-graph recommendation and graph validation.
-- Bounded parallel readers, exclusive writers and serialized local requests.
-- Ollama diagnostics, foreground serving, model download/alias setup, measured smoke benchmark and read-only analysis.
-- Experimental read-only Codex/local-model route with an advertised-tool-support check.
+The first target is one bounded bug fix in a repository with a reliable test command. A human owns changes to scope, command permissions, publication, merging and deployment. The system should need less supervision on ordinary work without making a failure harder to diagnose.
 
-## Implemented in 0.2.0–0.4.0
+## What already works
 
-- Reusable workflow role templates and editable task graphs.
-- Local dashboard with Codex/OpenCode launch, activity, connection metadata, cancellation and check evidence.
-- Portable named agent definitions and optional Claude Agent SDK integration.
-- Bounded worker/check/reviewer feedback loops, scoped custom tools and managed peer delegation.
-- Agent mailboxes, typed project-command inputs/outputs and dashboard monitoring of CLI-launched managed runs.
-- Fresh source context for each managed call and current check evidence required for gated acceptance.
-- `agents ask`: one named agent, one task, with folder/scope/read-only narrowing and optional check gates.
-- Swarm workflows: parallel mixed-backend candidates in isolated Git worktrees, check-gated critic ranking, feedback rounds, convergence, review branches and freshness-checked integration (`agents apply`).
+Glass has a local controller, a CLI and dashboard, provider adapters, scoped roles, a read-only planner, command receipts and independent review. A swarm can compare alternative solutions in isolated Git worktrees. See [how a task runs](ARCHITECTURE.md).
 
-## Next work, in order
+The main gap is preserving the operator's intent and evidence across attempts. A model can complete a turn with the wrong result. A reviewer can accept a workflow that has no tests. A passing command from an earlier revision may describe different code. More parallel agents would multiply those ambiguities.
 
-1. Run representative tasks on the actual 1080 Ti and record latency, memory placement, answer quality and retry rate. Compare local-helper runs with hosted-only runs before enabling them routinely.
-2. Improve retrieval only where measured misses occur: symbol extraction and import/dependency relationships before adding an embedding service.
-3. Add optional structured LLM planning when the simple component heuristic fails to form useful tasks. Keep graph validation and explicit execution separate.
-4. Expand recovery beyond local run records and add richer native Codex session integration if long unattended runs are needed.
-5. Reuse the swarm worktree layer for concurrent `team`/dashboard writers, add a dashboard swarm leaderboard view, and consider combining non-conflicting changes from several candidates with final integration verification.
-6. Add remote worker deployment and authenticated remote model hosts only when there is an actual additional machine to target.
+## Delivery sequence
 
-Not included: automatic model-quality certification, a hard hosted-token spending cap, driver installation, remote deployment, automatic merging, vector databases, fine-tuning, or guaranteed autonomous local coding.
+The milestones below are ordered by dependency. Each exit test is a condition for moving on, not a claim about live provider performance.
 
-## Why this version is small
+### 1. Preserve the brief and make the handoff inspectable — implemented in this branch
 
-Ordinary code performs scanning, hashing, filtering, state storage, and scheduling. Codex supplies the coding runtime. The local model is optional and bounded. This keeps maintenance and background memory use low while making the workflow inspectable.
+- Keep the operator task separate from internal provider turns. Implicit checkpoints, prepared execution and the fallback for a missing handoff select the latest operator task.
+- Carry the objective and validated brief into a CLI continuation of the same unchanged workflow. Keep restricted one-off assignments narrow and recheck command trust.
+- Record the configured reviewer, required tools and exact controller check IDs from the final review. Compare them with the checkout on demand through [`agentctl readiness`](REFERENCE.md#readiness-for-human-review) or **Results → Check readiness**.
+- Provide a [bounded example for a Python project](../examples/agents-engineering.json). A readiness result has no authority to publish or merge.
 
-Track total provider-reported tokens, wall time, retries, and verification outcomes per task. A smaller prompt or more workers is only an improvement if the resulting task is completed correctly with better overall resource use.
+**Exit test.** A scripted provider can plan, work and review while Glass runs a real check. The CLI reports ready. Editing the source makes it report stale without calling a model. Missing checks, rejected reviews, old receipts and changed definitions cannot silently qualify. A newer peer turn cannot replace the original task. See [readiness](../tests/test_readiness.py), [continuation](../tests/test_resume_brief.py) and [task identity](../tests/test_latest_task.py).
+
+**Remaining limitation.** The controller can prove which checks ran. It cannot yet show that each sentence in a free-text acceptance condition has adequate coverage. A continuation starts a new run and receives a new budget.
+
+### 2. Recover interrupted work without repeating side effects — next
+
+Start with the single-checkout feedback controller. Introduce an operation ID shared by attempts and a journal of durable transitions alongside the existing run records. Keep the latest safe boundary, approved definition digest, source snapshot, pending action, elapsed time and remaining limits.
+
+| Interruption | Recovery decision |
+| --- | --- |
+| Before dispatch | Revalidate scope, trust, source and budget, then dispatch the pending step once. |
+| After dispatch, before a receipt | Mark the effect unknown. Inspect actual files and ask the operator before repeating a potentially consequential action. |
+| After a check, before review | Reuse only a complete receipt for unchanged source and the same command definition. |
+| After review | Restore the decision and prepare the handoff without starting another writer. |
+
+First ship a read-only recovery preview that explains these decisions. Add explicit continuation only after the preview is reliable. Keep automatic restart disabled for unknown effects. Preserve the existing operation lock and detect another active controller before claiming work.
+
+**Exit test.** Inject process termination at each boundary, restart twice and compare with an uninterrupted fixture. There must be zero duplicate writes, zero silent permission expansions and no budget reset across recovery attempts. A changed checkout, ambiguous effect or revoked approval must stop recovery with the affected action identified.
+
+### 3. Connect every acceptance criterion to evidence
+
+Give each criterion a stable ID and record how it will be judged. Allow an approved check, a source finding for a reviewer to inspect, or an explicit human decision. Let a planner propose the mapping while the operator owns the criteria and command permissions. Invalidate a receipt when its source or check definition changes.
+
+**Exit test.** For a CSV quoting fix, accepting comma handling cannot conceal a failing embedded-quote case. A test runner that discovers zero tests cannot satisfy a criterion that requires a regression test. The handoff lists every unmet or human-only criterion and links each satisfied criterion to its receipt.
+
+### 4. Make plans executable and revisions bounded
+
+Represent steps with stable IDs, prerequisites, a responsible role, read and write scopes, expected outputs and criterion IDs. Validate the graph before dispatch. Start with one writer and parallel readers. Preserve completed independent steps when a later assumption fails. Stop repeated revisions that produce the same failure against unchanged files.
+
+**Exit test.** Reject a cycle or a scope expansion before any provider call. When one fixture fails, unrelated completed steps remain valid, dependent steps wait, and the controller stops at the configured retry limit with a concrete blocker.
+
+### 5. Integrate independent changes safely
+
+Reuse the swarm worktree implementation for complementary tasks. Produce a patch per task against a shared baseline, apply compatible patches in a disposable integration worktree, and rerun the combined check set. Preserve conflicting patches for inspection. Require an explicit operator decision before applying to the original checkout.
+
+**Exit test.** Two disjoint patches combine and pass the integration suite. Overlapping patches, a changed baseline or a failing combined test leave the operator's checkout untouched. A passing candidate check never substitutes for an integration check.
+
+### 6. Deliver a review package and measure outcomes
+
+Generate a local proposed PR description with the objective, changes by criterion, evidence, unresolved risks, operator decisions and rollback instructions. Offer an explicit publish action after showing the destination and diff. Keep merge and release decisions separate.
+
+**Exit test.** A reviewer can reproduce the checks from a clean checkout and trace each claim to an artifact. A cancelled publish causes no external change. Repeating a confirmed publish cannot create a duplicate PR.
+
+## How to measure progress
+
+Keep an offline suite in CI for every transition. Add an opt-in benchmark with a fixed set of small bug fixes, a multi-file refactor, an ambiguous brief, a failing baseline and an interrupted run. Compare each release to a single-agent baseline on the same commits and budgets.
+
+| Measure | How to count it |
+| --- | --- |
+| Useful completions | Tasks passing independent acceptance tests and human review divided by all attempted tasks. Count blocked and timed-out tasks in the denominator. |
+| False readiness | Ready reports contradicted by missing, failed or stale required evidence. Any such fixture failure blocks release. |
+| Supervision | Clarifications, manual repairs and interventions per accepted task. Record justified stops separately. |
+| Recovery | Repeated consequential actions, lost work and successful recoveries per injected interruption. |
+| Efficiency | Median and slowest task duration, retries, provider-reported tokens and reported cost per accepted task. Record missing cost coverage explicitly. |
+
+Defer remote fleets, model routing optimizations and retrieval infrastructure until these measurements show a bottleneck. A faster run that hands back unsupported work is a regression.
