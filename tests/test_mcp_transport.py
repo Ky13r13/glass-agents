@@ -48,8 +48,8 @@ if codex:
 else:
     bridge = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])["mcp"]["glass"]["command"]
     packet = Path(argument("--file")).read_text()
-path = packet.split("Read the full role and response contract in ", 1)[1].split(". Follow it", 1)[0]
-contract = Path(path).read_text()
+contract = packet.split("## Managed role and response contract\n", 1)[1]
+assert "Read the full role and response contract in " not in contract
 name = contract.split("Your name: ", 1)[1].split("\n", 1)[0]
 log = Path(os.environ["GLASS_FIXTURE_LOG"])
 
@@ -123,6 +123,23 @@ class McpSessions(RuntimeWorkspace):
 
     def entries(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_inline_codex_contract_with_mcp_delegation(self):
+        config = starter_config()
+        for role in config["agents"].values():
+            role.update(backend="codex", tool_transport="mcp")
+        config["agents"]["advisor"].update(peers=["worker"])
+        config["agents"]["reviewer"].update(skills=["python-patterns"])
+        config["agents"]["worker"].update(project_tools=["echo"])
+        config["tools"]["echo"] = {"argv": [sys.executable, "-c", "print('ok')"]}
+        runtime = self.make_runtime(config=config, driver=None)
+        runtime.cfg.update(_demo_script=str(self.fake), codex_bin=sys.executable)
+        runtime.goal = "Build the note. " * 550
+        state = self.run_async(runtime.run())
+        self.assertEqual(state["status"], "accepted", state["error"])
+        self.assertEqual((self.root / "note.txt").read_text().strip(), "cobalt")
+        self.assertEqual([e["agent"] for e in self.entries() if e["event"] == "start"],
+                         ["worker", "advisor", "reviewer"])
 
     def test_one_session_per_agent_with_delegation_messages_commands_and_skills(self):
         config = starter_config()

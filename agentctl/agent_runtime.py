@@ -320,6 +320,9 @@ class AgentRuntime:
                     result = await self.call_agent(args["agent"], args["task"], stack=stack or (actor,))
                 else:
                     result = {"dispatched": False, "decision": decision}
+                    if self.workflow.get("reviewer") and decision["route"] == "review":
+                        result["instruction"] = ("This records a delegation decision only. Return completed work "
+                                                 "to Glass for automatic independent review.")
             elif name == "get_tool_result":
                 ident = args["call_id"]
                 if ident not in self.state["tool_results"]:
@@ -494,6 +497,14 @@ class AgentRuntime:
                            "\nChoose revise for a concrete maintainability blocker even when required checks pass.")
             if agent["peers"]:
                 prompt += "\n\n" + DELEGATION_POLICY
+                prompt += "\nUse separate lines in every peer task: INPUT: task\nOUTPUT: result\nACCEPTANCE: check"
+            if actor == self.lead and self.workflow.get("reviewer"):
+                prompt += (f"\nGlass automatically invokes independent reviewer {self.workflow['reviewer']} "
+                           "after the worker returns its final result and controller checks run. "
+                           "The worker submits for review by returning completed work with evidence. "
+                           "Do not dispatch or message the reviewer. Its absence from list_agents is expected. "
+                           "A review route records a delegation decision only. Leave pending approvals in the "
+                           "summary and identify unperformed checks. Plan only the worker's part of this handoff.")
             if not planning and actor == self.lead and self.reserve_agents:
                 prompt += ("\nOn-demand specialists: " + ", ".join(self.reserve_agents) +
                            ". Use list_agents to inspect available roles. Bring in an additional specialist "
@@ -534,19 +545,26 @@ class AgentRuntime:
             if schema is BUILD_WORKER_SCHEMA or schema is EVIDENCE_WORKER_SCHEMA:
                 response = dict(response)
                 claims = response.pop("claims")
-                blockers = [claim for claim in claims if "blocked" in claim]
-                if blockers:
-                    if len(claims) != 1:
-                        raise PlanBlocked("A blocked worker must return one failed assumption and one citation.")
-                    claim = blockers[0]
+                findings = [claim for claim in claims if "blocked" not in claim]
+                response["evidence"] = resolve_claims(self, findings, after)
+                for claim in claims:
+                    if "blocked" not in claim:
+                        continue
                     receipts = resolve_claims(self, [claim["evidence"]], after)
-                    blocker = {"step": int(claim["step"]), "assumption": claim["blocked"].strip(), "evidence": receipts,
-                               "reported_by": actor, "partial_work": response["summary"][:800]}
-                    self.state.setdefault("active_blocker", clean(blocker))
+                    response["evidence"].extend(receipts)
+                    response.setdefault("blocked", claim["blocked"])
+                    blocker = clean({"step": int(claim["step"]), "assumption": claim["blocked"].strip(),
+                                     "evidence": receipts, "reported_by": actor, "partial_work": response["summary"][:800]})
+                    if "active_blocker" not in self.state:
+                        self.state["active_blocker"] = blocker
+                    else:
+                        # A lead may repeat a delegated peer's blocker.
+                        pending = [self.state["active_blocker"], *self.state.get("pending_blockers", [])]
+                        if any(all(item[key] == blocker[key] for key in ("step", "assumption", "evidence"))
+                               for item in pending):
+                            continue
+                        self.state.setdefault("pending_blockers", []).append(blocker)
                     self.emit("worker.blocked", actor, **blocker)
-                    response.update(blocked=claim["blocked"], evidence=receipts)
-                else:
-                    response["evidence"] = resolve_claims(self, claims, after)
             info.update(status="completed", finished=now(), response=response)
             self.emit("agent.completed", actor, call_id=call_id, response=response)
             write_json(self.loop_folder / ("agent-" + call_id + ".json"), clean(info))
@@ -593,6 +611,7 @@ class AgentRuntime:
         try:
             prerequisites = await self.prepare_build()
             review_baseline = {"files": snapshot(self.root, self.cfg)["files"]}
+            contract_failure = None
             for iteration in steps(self.workflow["max_iterations"]):
                 self.budget()
                 self.state["iteration"] = iteration
@@ -628,13 +647,23 @@ class AgentRuntime:
                 self.emit("review.decision", self.workflow["reviewer"], **entry)
                 self.save()
                 if self.state["integrity_failure"]:
-                    raise UserError("Source-scope integrity check failed.")
+                    raise UserError(self.state.get("integrity_error") or "Source-scope integrity check failed.")
                 if accepted:
                     outcome = "accepted"
                     break
                 if review["decision"] == "reject":
                     outcome = "rejected"
                     break
+                # A revision cannot repair an inaccessible controller handoff.
+                # Allow one retry and stop only if the same workspace is stuck.
+                denied = (re.search(r"peer-task|role contract|review contract|managed contract",
+                                    review["feedback"], re.I)
+                          and re.search(r"denied|inaccessible|cannot (?:read|access)|unable to (?:read|access)",
+                                        review["feedback"], re.I))
+                if denied and contract_failure == current["fingerprint"]:
+                    raise PlanBlocked("Two reviews reported inaccessible Glass instructions with no scanned "
+                                      "source changes between them. Last review: " + review["feedback"][:500])
+                contract_failure = current["fingerprint"] if denied else None
                 feedback = ("Revise the prior result in response to this review:\n" + review["feedback"] +
                             "\nRequired check evidence:\n" + json.dumps(clean(checks))[:12000])
                 send_mail(self.folder, self.config["agents"], self.workflow["reviewer"], worker, feedback[:8000])

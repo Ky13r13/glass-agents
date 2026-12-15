@@ -26,8 +26,8 @@ if "--help" in sys.argv:
     sys.exit(0)
 codex = "--output-schema" in sys.argv
 packet = sys.stdin.read() if codex else Path(argument("--file")).read_text()
-path = packet.split("Read the full role and response contract in ", 1)[1].split(". Follow it", 1)[0]
-contract = Path(path).read_text()
+contract = packet.split("## Managed role and response contract\n", 1)[1]
+assert "Read the full role and response contract in " not in contract
 if codex:
     assert argument("--sandbox") == "read-only"
     schema = json.loads(Path(argument("--output-schema")).read_text())
@@ -73,6 +73,90 @@ class NativePeers(RuntimeWorkspace):
         bridge = patch("agentctl.tool_broker.bridge_available", return_value=False)
         bridge.start()
         self.addCleanup(bridge.stop)
+
+    def test_large_inline_contract_reaches_writer_and_reviewer(self):
+        fixture = self.base / "peer.py"
+        fixture.write_text(r'''
+import json, sys
+from pathlib import Path
+packet = sys.stdin.buffer.read().decode("utf-8")
+assert "Read the full role and response contract in " not in packet
+assert "## Managed role and response contract" in packet
+assert "end of role" in packet
+scope = sys.argv[sys.argv.index("--sandbox") + 1]
+if "Your name: worker" in packet:
+    assert scope == "workspace-write"
+    Path("demo.txt").write_text("built")
+    answer = {"summary": "Created demo.", "artifacts": ["demo.txt"]}
+else:
+    assert scope == "read-only" and "Your name: reviewer" in packet
+    assert "Created demo." in packet and Path("demo.txt").read_text() == "built"
+    answer = {"decision": "accept", "feedback": "Saw demo.txt"}
+Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text(json.dumps(answer))
+print(json.dumps({"type": "turn.completed", "usage": {"output_tokens": 5}}))
+''', encoding="utf-8")
+        config = starter_config()
+        for role in config["agents"].values():
+            role.update(backend="codex", skills=[], peers=[], instructions="Review. " * 1400 + "end of role")
+        cfg = dict(self.cfg, _demo_script=str(fixture), codex_bin=sys.executable)
+        folder = self.root / ".agentctl" / "runs" / new_id()
+        folder.mkdir(parents=True)
+        rt = AgentRuntime(self.root, cfg, folder, validate_config(config), "default", "Build. " * 1250)
+        rt.context = "Context " * 850
+        state = self.run_async(rt.run())
+        self.assertEqual(state["status"], "accepted", state["error"])
+        self.assertEqual((self.root / "demo.txt").read_text(), "built")
+        self.assertFalse(list(rt.loop_folder.glob("peer-task-*")))
+
+    def test_repeated_contract_access_failure_stops_revisions(self):
+        async def driver(rt, actor, prompt, stack, reviewer):
+            if reviewer:
+                return {"decision": "revise", "feedback": "Access denied to the peer-task file."}
+            return {"summary": "Could not read role.", "artifacts": []}
+        rt = self.make_runtime(driver=driver)
+        rt.workflow["max_iterations"] = 5
+        state = self.run_async(rt.run())
+        self.assertEqual((state["status"], state["iteration"]), ("blocked", 2))
+        self.assertIn("inaccessible Glass instructions", state["error"])
+
+    def test_auto_writer_exits_before_peer_and_controller_reviews(self):
+        fixture = self.base / "sequential.py"
+        fixture.write_text(r'''
+import json, sys
+from pathlib import Path
+packet = sys.stdin.buffer.read().decode("utf-8")
+scope = sys.argv[sys.argv.index("--sandbox") + 1]
+if "Your name: worker" in packet:
+    assert scope == "workspace-write"
+    assert "Glass automatically invokes independent reviewer reviewer" in packet
+    assert "mcp_servers.glass" not in str(sys.argv)
+    if "Turn 1." in packet:
+        Path("draft.txt").write_text("initial")
+        answer = {"turn": {"call_agent": {"agent": "advisor", "task": "Inspect draft.txt"}}}
+    else:
+        assert "Verified draft" in packet
+        Path("draft.txt").write_text("finished")
+        answer = {"turn": {"final": {"summary": "Ready for review", "artifacts": ["draft.txt"]}}}
+elif "Your name: advisor" in packet:
+    assert scope == "read-only" and Path("draft.txt").read_text() == "initial"
+    answer = {"summary": "Verified draft", "artifacts": []}
+else:
+    assert scope == "read-only" and "Your name: reviewer" in packet
+    assert Path("draft.txt").read_text() == "finished"
+    answer = {"decision": "accept", "feedback": "Inspected result"}
+Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text(json.dumps(answer))
+print(json.dumps({"type": "turn.completed", "usage": {"output_tokens": 5}}))
+''', encoding="utf-8")
+        config = starter_config()
+        for role in config["agents"].values():
+            role.update(backend="codex", skills=[])
+        rt = self.make_runtime(config=config, driver=None)
+        rt.cfg.update(_demo_script=str(fixture), codex_bin=sys.executable)
+        with patch("agentctl.tool_broker.bridge_available", return_value=True):
+            state = self.run_async(rt.run())
+        self.assertEqual(state["status"], "accepted", state["error"])
+        self.assertFalse(state["integrity_failure"])
+        self.assertEqual(state["agent_calls"], 3)
 
     def test_two_clis_exchange_mail_delegate_and_use_the_result_before_checked_review(self):
         self.fake.write_text(CLI_FIXTURE)

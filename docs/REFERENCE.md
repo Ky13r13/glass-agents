@@ -89,7 +89,7 @@ Edit `.agentctl/config.toml` in the project. Unknown keys are rejected to expose
 
 | Key | Default | Meaning |
 |---|---|---|
-| `context_budget` | 6000 | Estimated supplied prompt + observed guidance for hosted runs. |
+| `context_budget` | 6000 | Estimated supplied prompt + observed guidance for hosted runs. Managed Codex and OpenCode peers add the estimated size of their required inline contract to this allowance. |
 | `local_context_budget` | 2500 | Estimated starting packet allowance for local routes. |
 | `max_file_bytes` | 98304 | Maximum source file size to read. |
 | `max_files` | 5000 | Maximum eligible text files in an inventory. |
@@ -181,6 +181,10 @@ For a repository finding, return `{"finding":"The exporter joins fields with com
 The final answer lists Glass evidence separately from the worker’s unverified account. A missing reference stays unverified. A changed source or stale check is marked stale. Review acceptance and successful checks have their usual meanings.
 
 #### When a build step is wrong
+
+With `tool_transport` set to `auto`, a writable Codex agent with peers uses separate CLI turns. Glass waits for the writer to exit before dispatching a peer, then starts a fresh turn with recent exchanges. Explicit `mcp` keeps the caller session live and can cause a scope failure if it edits files during a read-only peer call. The controller invokes the feedback reviewer after the worker returns and configured checks run. A delegation decision with route `review` does not dispatch the feedback reviewer.
+
+If a worker also reports ordinary findings, Glass records them separately. Multiple blocked steps are processed in order, each with its own citation. Identical reports are deduplicated. The one-correction limit per step still applies.
 
 A planned worker or delegated peer can stop at the first conflicting assumption. It returns a short summary of partial work and exactly one blocker in its claims array, for example:
 
