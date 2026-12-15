@@ -91,6 +91,8 @@ A worker submits its result to Glass. The controller runs required checks and in
 
 A process can finish cleanly while the workflow reports `rejected`, `checks_failed` or `limit_reached`. The CLI and dashboard dependency handoff use `run_succeeded` to evaluate both levels. Inspect `loop_outcome` alongside `status`.
 
+For a planned feedback run, [readiness.py](../agentctl/readiness.py) answers a further question. Can a human review this checkout with current evidence from the final attempt? Preparation records the expected reviewer and ordered check names. The runner retains the final decision and its exact controller call IDs. The [readiness report](REFERENCE.md#readiness-for-human-review) joins those records to the fresh snapshot on demand. A later manual check can reveal a problem but cannot stand in for a missing required check.
+
 Workflow deadlines and reported-cost thresholds apply across calls. Optional count limits cap turns, tools, calls and iterations. Missing usage reports leave cost unknown. See [limits and exit status](REFERENCE.md).
 
 ## What a snapshot covers
@@ -119,6 +121,6 @@ Start with `agentctl status` and use the run ID to locate `.agentctl/runs/<id>/`
 | What did the process emit? | The run's `events.jsonl`, `stderr.log` and `answer.md`. The dashboard shows a bounded view of the logs. |
 | Why did the controller stop? | The run's `loop/state.json`, `loop/events.jsonl`, optional `loop/plan.md` and `loop/messages.jsonl`. |
 | Which checks are still current? | [Store](../agentctl/common.py) keeps run records in `.agentctl/state.sqlite3`. `agentctl status <id>` compares check evidence with a fresh snapshot. |
-| What carries into the next session? | `checkpoint` writes `.agentctl/HANDOFF.md` and `.agentctl/handoff.json`. `resume` constructs a new packet from the original objective, a bounded handoff and observed changes. |
+| What carries into the next session? | `checkpoint` writes `.agentctl/HANDOFF.md` and `.agentctl/handoff.json`. `resume` builds a new packet from the objective, a bounded handoff and observed changes. A matching managed workflow also retains its brief. `run_kind` distinguishes operator tasks from internal peer turns. |
 
 For executable examples, start with [template tests](../tests/test_workflows_catalog.py), [plan repair](../tests/test_plan_repair.py), [evidence](../tests/test_evidence.py), [dashboard scheduling](../tests/test_dashboard.py) and [swarm integration](../tests/test_swarm.py).

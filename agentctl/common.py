@@ -332,6 +332,8 @@ class Store:
         with _store_init_guard:
             with self.connect() as db:
                 db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, created TEXT NOT NULL, data TEXT NOT NULL)")
+                # Scan newest first without sorting every run's large snapshot JSON.
+                db.execute("CREATE INDEX IF NOT EXISTS runs_created ON runs(created)")
 
     @contextlib.contextmanager
     def connect(self):
@@ -365,6 +367,17 @@ class Store:
         if not row:
             raise UserError("No matching run. Use `agentctl start` first.")
         return json.loads(row[0])
+
+    def latest_task(self):
+        """Select an operator task, skipping internal native peer turns."""
+        with self.connect() as db:
+            # Older native turns predate run_kind but have an output schema.
+            # A parent alone is ambiguous because follow-ups have one too.
+            for (data,) in db.execute("SELECT data FROM runs ORDER BY created DESC, rowid DESC"):
+                record = json.loads(data)
+                if record.get("run_kind") != "peer" and not record.get("output_schema_file"):
+                    return record
+        raise UserError("No matching task. Use `agentctl start` first.")
 
     # Per-file snapshot maps make records large; listings that only display runs can omit them.
     SNAPSHOT_FIELDS = ("before", "after")

@@ -24,3 +24,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_portable_runtime.py -v
       - run: python -m unittest discover -s tests -p test_project_scan.py -v
       - run: python -m unittest discover -s tests -p test_dashboard.py -k BrowserLaunch -v
+      - name: Engineering handoff and continuation
+        env:
+          PYTHONPATH: tests
+        run: python -m unittest -v test_readiness test_dashboard_readiness test_latest_task test_resume_brief

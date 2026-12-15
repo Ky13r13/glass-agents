@@ -459,6 +459,9 @@ class ManagedAgents(RuntimeWorkspace):
         self.assertEqual(record["loop_iteration"],2)
         self.assertEqual(len(record["agent_activity"]),6)
         self.assertEqual([c["exit_code"] for c in record["checks"]],[1,0])
+        self.assertEqual(record["final_review"]["check_ids"], [record["checks"][1]["call_id"]])
+        self.assertEqual(record["final_review"]["iteration"], 2)
+        self.assertEqual(record["review_policy"]["required_checks"], [record["checks"][1]["tool"]])
         self.assertEqual((out/"note.txt").read_text(),"verified\n")
 
     def test_native_codex_peer_is_managed_through_existing_runner(self):

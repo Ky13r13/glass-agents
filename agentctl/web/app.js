@@ -606,13 +606,49 @@ function renderJobConnections(job) {
   }
   root.append(block);
 }
+function readinessPanel(runId) {
+  const panel = node('section', 'managed-agent'), heading = node('div', 'managed-agent-heading');
+  const report = node('div');
+  report.setAttribute('role', 'status');
+  const scan = button('Check readiness', 'button secondary small', async () => {
+    scan.disabled = true;
+    report.replaceChildren(node('p', 'info-caption', 'Comparing saved evidence with the current project…'));
+    try {
+      const data = await api('/api/readiness?id=' + encodeURIComponent(runId));
+      // Each Results view owns its report, so a late response cannot replace another run's result.
+      if (!panel.isConnected) return;
+      report.replaceChildren(node('strong', '', data.ready ? 'Ready for human review' : 'Not ready for human review'));
+      if (data.objective) infoRow(report, 'Objective', data.objective);
+      for (const reason of data.reasons) report.append(node('p', 'call-task', reason));
+      const brief = data.requirements || {};
+      for (const [key, label] of [['deliverable', 'Deliverable'], ['boundary', 'Scope'], ['acceptance', 'Acceptance criteria']]) {
+        if (brief[key]) infoRow(report, label, brief[key]);
+      }
+      const review = data.review;
+      if (review?.decision) infoRow(report, 'Review', [review.reviewer, review.decision, 'round ' + review.iteration].join(' · '));
+      for (const check of data.checks) infoRow(report, check.tool, [check.status, check.call_id].filter(Boolean).join(' · '));
+      report.append(node('p', 'info-caption', 'Compared at ' + new Date().toLocaleTimeString() + '. Check again after edits.'));
+      scan.textContent = 'Check again';
+    } catch (error) {
+      report.replaceChildren(node('p', 'error-text', error.message));
+    } finally {
+      scan.disabled = false;
+    }
+  });
+  heading.append(node('h3', '', 'Human review'), scan);
+  panel.append(heading, node('p', 'info-caption', 'Compare saved evidence with the current source without rerunning tests or calling a model.'), report);
+  return panel;
+}
 function renderResults(job) {
   const run = job.run || {};
-  const key = job.id + JSON.stringify([job.status, run.answer_excerpt, run.checks, run.evidence, run.changes, run.usage, run.loop_outcome, state.verifying]);
+  const key = job.id + JSON.stringify([job.run_id, job.status, run.workflow_type, run.answer_excerpt, run.checks, run.evidence, run.changes, run.usage, run.loop_outcome, state.verifying]);
   if (resultsKey === key) return;
   resultsKey = key;
   const root = $('tab-results'); root.replaceChildren();
   const block = node('div', 'info-block');
+  if (finishedStates.has(job.status) && run.workflow_type === 'feedback' && job.run_id) {
+    block.append(readinessPanel(job.run_id));
+  }
   block.append(node('h3', '', 'Reported result'));
   if (run.loop_outcome) infoRow(block, 'Outcome', run.loop_outcome + ' · round ' + run.loop_iteration);
   block.append(node('div', 'answer-preview', run.answer_excerpt || job.error || 'The answer appears when the task finishes.'));

@@ -24,8 +24,9 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `context GOAL` | Prepare a packet without a model call. |
 | `start GOAL` | Prepare and execute a scripted task. |
 | `start GOAL --interactive` | Open Codex's terminal UI with the packet. |
-| `run [ID]` | Execute a prepared, unchanged packet. Latest run if ID omitted. |
+| `run [ID]` | Execute a prepared, unchanged packet. Defaults to the latest operator task, skipping internal peer turns. |
 | `status [ID] [--json]` | List runs or inspect one run and its current evidence. |
+| `readiness ID [--json]` | Compare the final feedback review and its required check receipts with the current checkout. |
 | `checkpoint --note TEXT --next TEXT` | Save current source state and next action. |
 | `resume [FOLLOWUP]` | Build a fresh continuation from the saved handoff. |
 | `verify ID -- COMMAND ARG...` | Run a check directly, without a shell; persist evidence. |
@@ -42,6 +43,50 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 Feedback reviewers and swarm critics assess maintainability alongside correctness. They check the normal entry point, unnecessary indirection, and test discovery and regression coverage. Reviewers can request revision after passing checks.
 
 `codex-local` is experimental and read-only. The `local` backend is a read-only analyst. Within a managed workflow it can request actions from Glass through structured responses. Select a new `start` task to move from an earlier read-only continuation to an editing task.
+
+## Readiness for human review
+
+Use a feedback workflow with a planner, a distinct read-only reviewer and at least one required command. The [engineering example](../examples/agents-engineering.json) assumes a Python project with `src/`, `tests/`, a working `python -m pytest -q tests` command, Glass's managed dependencies and an authenticated Codex CLI with native Plan support. Copy the file into the target project as `engineering.json`. Review its write scope, time limits and test command before approving it. This example leaves any existing team definitions in place.
+
+From the target project, validate the file and review the command approval prompt. Validation does not launch a provider.
+
+~~~sh
+agentctl agents validate --config engineering.json
+agentctl agents trust --config engineering.json
+~~~
+
+Prepare the brief first. Inspect the packet, then replace `RUN_ID` with the ID printed during preparation. The `run` command starts the providers and can edit the checkout.
+
+~~~sh
+agentctl agents run "Fix CSV quoting" --config engineering.json --deliverable "Exporter fix and regression test" --boundary "Only src and tests. Preserve the public API." --acceptance "A field containing a comma round-trips unchanged." --prepare-only
+agentctl run RUN_ID
+agentctl readiness RUN_ID
+agentctl readiness RUN_ID --json
+~~~
+
+Readiness is a separate decision from the workflow's exit code. It requires a complete brief, a completed and accepted feedback run, and the configured reviewer's acceptance in the final iteration. Every required project tool must have a distinct, passing controller receipt from that review, including any output validation. Earlier iterations, worker claims, swarm checks and manual checks cannot fill a missing receipt.
+
+Glass takes a fresh snapshot on each request. Changed scanned source, observed file differences, protected configuration changes and incomplete observation at the file limit block readiness. For each explicit verification command, a failed or stale latest result also blocks readiness. A manual rerun can clear that manual failure, but changed source requires fresh workflow evidence. Old records without the review mapping, demos and workflows with no required tests cannot qualify. Glass checks recorded evidence, not test quality. Inspect the diff and decide whether the checks address the brief.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Ready for human review on this snapshot. |
+| `1` | Not ready. Inspect the reasons, including missing or stale checks. |
+| `2` | Invalid request, unknown run or an error reading the project. |
+
+The version 1 JSON report includes `run_id`, `ready`, `reasons`, `objective`, `requirements`, `status`, `outcome`, `review`, `checks` and `source_fingerprint`. Check entries include the tool name, call ID and status. Query again after changes. The report does not approve a merge, deploy code or start any model or project command.
+
+### Continuing a task
+
+`agentctl checkpoint` selects the latest operator task. `agentctl resume` uses the saved handoff, or the latest operator task when no handoff exists. Both accept `--run ID` for explicit selection. Internal provider turns remain inspectable by ID.
+
+When resuming the same planned workflow from the same unchanged definition, Glass carries over the brief. Override individual fields with `--deliverable`, `--boundary` or `--acceptance`. A changed definition requires a fresh launch. Selecting another configuration or workflow requires its own brief if planned. Narrowed `agents ask` assignments retain their frozen scopes and checks, and command trust is checked again.
+
+~~~sh
+agentctl resume --run RUN_ID "Cover embedded quotes too" --acceptance "Commas and embedded quotes both round-trip." --prepare-only
+~~~
+
+This prepares a new run with a new budget. It does not continue an interrupted process in place or reuse an earlier approval as fresh evidence.
 
 ## Editable defaults
 
