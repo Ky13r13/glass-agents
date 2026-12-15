@@ -74,6 +74,12 @@ To give your lead Ponytail, add `"skills": ["ponytail"]` to its declaration in `
 
 The controller runs **worker → command checks → reviewer → revision**, until accepted, rejected or bounded. Failed required checks cannot be overridden by a favorable reviewer response. The default skeleton has no command gates, so its initial acceptance is advisory review.
 
+Glass keeps ordinary findings separate from blocked steps and checks each blocked step's citation before requesting a correction.
+
+Glass includes managed CLI role instructions in the run packet. If two consecutive reviews report inaccessible role instructions and scanned source stays unchanged, Glass stops the revision loop with a blocked status.
+
+In automatic mode, writable Codex agents with peers end their turn before Glass starts a delegate. This prevents edits during a read-only peer's inspection. Returning the worker result hands it to Glass for configured checks and independent review.
+
 Leads record whether to keep, delegate, or split the work, along with a reason and a route. An automatic delegate or split dispatches one focused assignment of at most 1,200 characters. A review route leaves the decision with the lead. In **Teams → Workflow → On-demand specialists**, select additional roles the lead can bring in mid-run within the workflow's existing budget.
 
 Talk to one agent directly, within limits you set:

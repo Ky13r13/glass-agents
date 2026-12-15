@@ -16,7 +16,8 @@ import time
 from .adapters import event_summary
 from .agent_config import validate_value
 from .agent_runtime import BudgetReached, clean, object_schema, read_mail, steps
-from .common import Store, UserError, digest, new_id, read_text, write_json, write_text
+from .common import Store, UserError, digest, read_text, tokens, write_json
+from .project import redact
 from .delegation import InvalidPeerTask
 from .processes import run_process_thread
 from .runner import execute_run, prepare_run
@@ -59,13 +60,18 @@ def preview(value, limit):
 async def run_turn(runtime, actor, goal, contract, schema, turn, call_id, mcp_bridge=None, tool_timeout=None):
     agent = runtime.agent_spec(actor)
     backend = agent["backend"]
-    if backend != "local":
-        path = runtime.loop_folder / ("peer-task-" + new_id() + ".md")
-        write_text(path, contract)
-        contract = f"Read the full role and response contract in {path}. Follow it and return the required JSON."
+    budget = None
+    if backend in {"codex", "opencode"}:
+        # The required role used to be a separate file. Deliver it in the
+        # checked packet without consuming the project's excerpt allowance.
+        contract = ("This is the approved execution phase. Follow the assigned role and operator requirements. "
+                    "The full contract is inline. No separate peer-task file is needed. "
+                    "If Glass navigation files are unavailable, use the supplied context and inspect project files.\n"
+                    + contract)
+        budget = runtime.cfg["context_budget"] + tokens(redact(contract))
     permission = "workspace-write" if agent["write_scope"] else "read-only"
     record = prepare_run(runtime.root, runtime.cfg, goal, backend, permission,
-                         model=agent.get("model"), write_scope=agent["write_scope"],
+                         model=agent.get("model"), write_scope=agent["write_scope"], budget=budget,
                          parent=runtime.folder.name, managed_contract=contract, mcp_bridge=mcp_bridge,
                          tool_timeout=tool_timeout)
     schema_path = Path(record["folder"]) / "output-schema.json"
@@ -86,6 +92,11 @@ async def run_turn(runtime, actor, goal, contract, schema, turn, call_id, mcp_br
     account(runtime, result)
     if result["status"] == "scope_violation":
         runtime.state["integrity_failure"] = True
+        changes = result.get("changes", {})
+        paths = [p for field in ("protected", "added", "changed", "removed") for p in changes.get(field, [])]
+        runtime.state.setdefault("integrity_error", f"Source-scope integrity check failed during {actor} "
+                                 f"({permission}, {record['id']}). Observed changes: " + ", ".join(paths[:10]))
+        runtime.emit("scope.violation", actor, paths=paths, run_id=record["id"])
     if result["status"] != "completed":
         raise UserError(f"Managed CLI peer {actor} did not complete: {result.get('error', result['status'])}")
     runtime.budget()
@@ -140,7 +151,14 @@ async def native_call(runtime, actor, goal, prompt, stack, final_schema, reviewe
     agent = runtime.agent_spec(actor)
     peers = agent["peers"]
     has_actions = bool(peers or agent["skills"] or agent["project_tools"])
-    if has_actions and uses_mcp(actor, runtime.config["agents"]):
+    # A native Codex writer can continue editing during an in-session MCP
+    # delegation. End its process before a peer takes a read-only snapshot.
+    serial = (agent["backend"] == "codex" and agent.get("tool_transport", "auto") == "auto"
+              and agent["write_scope"] and peers)
+    if serial:
+        runtime.emit("peer.transport", actor, call_id=call_id, transport="turns",
+                     reason="Separate writable Codex turns from delegated agents.")
+    elif has_actions and uses_mcp(actor, runtime.config["agents"]):
         return await mcp_call(runtime, actor, goal, prompt, stack, final_schema, call_id)
     schema = turn_schema(runtime, actor, final_schema) if has_actions else final_schema
     response_format = "Return only JSON matching the supplied output schema."
@@ -156,6 +174,7 @@ async def native_call(runtime, actor, goal, prompt, stack, final_schema, reviewe
         roster = {name: runtime.agent_spec(name)["backend"] for name in peers}
         role += (f"\nAssigned peers: {json.dumps(roster)}. Choose one operation per turn. "
                  "send_message queues a note. call_agent runs a peer now and returns its result. "
+                 "Return a turn.call_agent JSON operation to delegate. Glass runs it after this process exits. "
                  "Use final to finish. Glass supplies recent exchanges on your next turn.")
     history = deque(maxlen=4)
     loaded_skills = {}
