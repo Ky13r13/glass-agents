@@ -131,7 +131,7 @@ Managed agent declarations accept `"skills": ["ponytail"]`. The `agents list` an
 
 Normal success is exit 0. Managed runs return 0 only when the outcome is `accepted` for feedback or swarm or `completed` for a single workflow whose required checks passed. `checks_failed`, `rejected`, `limit_reached`, `failed` and `cancelled` return 1. `agents apply` returns 1 when integration checks fail. Failed scripted runs return 1. Invalid arguments or configuration usually return 2. `verify` returns a conventional nonzero check code when possible. An interrupted top-level command returns 130, though an interrupted active run can return 1 after persisting its cancellation state.
 
-No automatic retries occur. Merges happen only through a swarm's explicit integration step (`apply_winner` or `agents apply`), which refuses to run if scanned project files changed since the swarm started. After a crash, a record can remain `running`; inspect its artifacts and start a fresh continuation. Locks are released by the OS when the holding process exits. Do not delete the SQLite file to clear a lock.
+Glass does not automatically restart a failed run. A managed run can include a second Codex planning turn, step corrections and review iterations. Swarm integration (`apply_winner` or `agents apply`) refuses to apply a patch if scanned project files changed since the swarm started. After a crash, a record can remain `running`. Inspect its artifacts and start a fresh continuation. Locks are released by the OS when the holding process exits. Do not delete the SQLite file to clear a lock.
 
 ## Official interfaces used
 
@@ -184,7 +184,7 @@ The final answer lists Glass evidence separately from the worker’s unverified 
 
 With `tool_transport` set to `auto`, a writable Codex agent with peers uses separate CLI turns. Glass waits for the writer to exit before dispatching a peer, then starts a fresh turn with recent exchanges. Explicit `mcp` keeps the caller session live and can cause a scope failure if it edits files during a read-only peer call. The controller invokes the feedback reviewer after the worker returns and configured checks run. A delegation decision with route `review` does not dispatch the feedback reviewer.
 
-If a worker also reports ordinary findings, Glass records them separately. Multiple blocked steps are processed in order, each with its own citation. Identical reports are deduplicated. The one-correction limit per step still applies.
+Glass records ordinary findings separately and processes blocked steps in the order reported. If a peer and its lead report different evidence for the same step before repair, the planner receives both reports in one request. Glass deduplicates identical reports and checks every citation before and after replanning. A new blocker on an already corrected step stops the run.
 
 A planned worker or delegated peer can stop at the first conflicting assumption. It returns a short summary of partial work and exactly one blocker in its claims array, for example:
 

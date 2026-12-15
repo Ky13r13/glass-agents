@@ -1,121 +1,124 @@
-# Architecture and data flow
+# How Glass runs a task
 
-The program separates repository evidence, selected context, execution, and verification. Scanning and default planning are deterministic; model calls happen only when the user starts a run or requests a team draft.
+Glass coordinates coding tools on a local checkout. The operator chooses a goal, decides which roles can change files, and selects any required checks. Glass gives each role a view of the project, manages the processes that do the work, and records what happened. The checkout remains the source of truth. A later run can inspect the actual files even if the previous provider session is gone.
+
+Three questions explain most of the design.
+
+- **What did the agent see?** The packet and manifest record the goal, selected excerpts and observed guidance. A source fingerprint lets the runner detect stale preparation.
+- **Who can change the checkout?** The scheduler controls when jobs run. Role scopes, provider permissions and file audits cover different parts of each job.
+- **What supports the result?** The runner records process events, the controller records decisions, and checks record evidence tied to the scanned source. These can disagree.
+
+## Follow a bug fix
+
+From a checkout of Glass, inspect the built-in workflow without starting a model or running project commands.
+
+```sh
+python -m agentctl workflow run bugfix --goal "Quote CSV fields containing commas" --write-scope src --write-scope tests --dry-run
+```
+
+The output gives `diagnose` a read-only assignment, lets `implement` edit under `src` and `tests`, and asks `review` for an independent decision. The built-in workflow defines no required commands. To make a CSV round-trip test a condition of acceptance, export the workflow, add a typed project command to `tools`, list it in `required_checks`, and review the command before granting trust. See the [managed workflow guide](AGENT_LOOPS.md).
 
 ```mermaid
 flowchart TD
-    R["Repository and task"] --> C["Context builder"]
-    H["Saved handoff"] --> C
-    C --> P["Packet and manifest"]
-    P --> S["Bounded scheduler"]
-    S --> X["Codex process"]
-    S --> L["Local analysis process"]
-    X --> E["Events and source snapshots"]
-    L --> E
-    E --> V["Explicit verification"]
-    V --> H
+    CLI["CLI or dashboard"] --> Select["Select task, roles and access"]
+    Select --> Prepare["Scan checkout and prepare packet"]
+    Prepare --> Fresh{"Inputs still current?"}
+    Fresh -->|No| Stop["Stop and prepare again"]
+    Fresh -->|Yes| Run["Start supervised process"]
+    Run --> Direct["Standalone provider"]
+    Run --> Managed["Managed controller"]
+    Managed --> Prereq["Prerequisites and optional plan"]
+    Prereq --> Work["Worker and assigned peers"]
+    Work --> Checks["Required checks against current source"]
+    Checks -->|Feedback workflow| Review["Independent review"]
+    Review -->|Revise within budget| Work
+    Review -->|Accept or reject| Result["Record outcome and evidence"]
+    Checks -->|Single workflow| Result
+    Direct --> Result
+    Result --> Next["Inspect, verify or resume"]
 ```
 
-## Modules
+The diagram follows ordinary runs. [Swarms](#when-writers-can-run-in-parallel) evaluate independent candidate checkouts.
 
-| Module | Responsibility |
-|---|---|
-| agent_config.py / agent_commands.py | Portable project definitions, schema validation, frozen configuration, managed-run CLI, messages and event inspection. |
-| agent_runtime.py | Bounded worker/check/reviewer controller, structured decisions, scoped file tools, project commands, delegation and local mailboxes. |
-| swarm.py | Parallel candidate runtimes in separate worktrees, shared swarm budget, critic ranking, feedback rounds, convergence and freshness-checked integration. |
-| worktree.py | Git baseline from the working tree via a temporary index, detached worktrees, candidate commits/diffs, resets, review branches and patch application; hooks disabled. |
-| claude_bridge.py / feedback_worker.py | Optional SDK sessions, in-process MCP tools, hook events, structured results and isolated worker lifecycle. |
-| dashboard.py and web/ | Loopback GUI, session-token HTTP API, queued tasks, dependency handoffs, cancellation and packaged interface assets. |
-| tool_broker.py / mcp_bridge.py | Per-invocation loopback tool endpoint and the stdio MCP server Codex/OpenCode launch to reach it; action guard and delegation chain. |
-| adapters.py | OpenCode command adapter, display event normalization, public connection hints and Linux process socket sampling. |
-| `common.py` | Configuration validation, atomic writes, advisory locks, timestamps, hashes, SQLite records. |
-| `project.py` | File filtering, inventory, manifest-derived commands, helper recommendations, ranking, instruction discovery estimates, source snapshots. |
-| `context.py` | Bounded excerpts, nested guidance, budget estimates, packets and inclusion manifests. |
-| `runner.py` | Scripted subprocess lifecycle, event parsing, time/output limits, source audits, checkpoints, and explicit verification. |
-| `local.py` | Loopback-only Ollama API and hardware diagnostics. |
-| `local_worker.py` | Isolated HTTP client process so the parent can cancel or time-bound a local request. |
-| `team.py` | Explainable planning heuristic, graph validation, dependency scheduling and exclusive writes. |
-| `cli.py` | Commands, interactive Codex launch, continuation flow, and human-readable output. |
+### 1. Choose the task and review access
 
-## Git and scanning safeguards
+[cli.py](../agentctl/cli.py) and [agent_commands.py](../agentctl/agent_commands.py) parse terminal requests. [dashboard.py](../agentctl/dashboard.py) serves the packaged [browser interface](../agentctl/web/), signs in a browser with a single-use loopback link and maintains a job queue. The dashboard can display managed runs started from a terminal. Process control stays with the launcher.
 
-Every Git command Glass runs passes `-c core.fsmonitor=false -c core.hooksPath=<null device> -c diff.external= -c core.sshCommand= -c protocol.ext.allow=never`, and candidate diffs use `--no-ext-diff --no-textconv`. Repository-local Git configuration can otherwise name programs that Git runs during read-only commands. Clean/smudge filters declared through `.gitattributes` with a filter command in `.git/config` are not disabled; `.git/config` changes during runs are reported as protected-file violations.
+| Request | How it reaches the runner |
+| --- | --- |
+| Standalone task | `prepare_run` records a provider, model, access mode and context. |
+| Built-in workflow | [workflows.py](../agentctl/workflows.py) compiles a template into named roles and a validated workflow. |
+| Saved team or named agent | [agent_config.py](../agentctl/agent_config.py) loads the selected definitions. `prepare_feedback` freezes the participating roles and workflow for this run. |
+| Team draft | [team_draft.py](../agentctl/team_draft.py) requests a proposal. Reviewing, saving and launching are separate actions. |
 
-Snapshots reuse file hashes from a per-process cache keyed by size, mtime, ctime, inode and device. A file whose mtime or ctime is within two seconds of being examined is never cached (Git's "racily clean" rule), so a quick same-size edit is not missed. Restoring an old mtime does not hide an edit, because ctime still changes. The dashboard's run listing omits per-file snapshot maps.
+A **job** is a queue entry. It gets a **run** ID when preparation succeeds. A **call** is one invocation of a managed role, which can take several provider turns. A native peer can create child runs linked by `peer.link` events.
 
-## Source and state
+A historical naming detail matters when tracing a run. The outer `backend="claude-sdk"` also identifies the managed controller. Its roles can use Codex, OpenCode, Claude or a local model. For example, a dashboard rerun needs both `template` and `template_backend` to reconstruct a built-in workflow. Looking up a saved team by the outer backend and workflow name could launch the wrong thing.
 
-The repository is authoritative. Markdown handoffs describe progress, SQLite records executions, and hashes detect changes to scanned text. A model's summary is always labeled as reported rather than independently established. Raw provider events and verification logs remain available for inspection.
+[access_review.py](../agentctl/access_review.py) describes the roles, tools, endpoints and scopes for launch. [trust.py](../agentctl/trust.py) checks operator approval of project-defined commands and MCP servers. A template or project can supply instructions, while executable paths come from user settings. Preparing or validating a configuration does not invoke a provider.
 
-The scanner's exclusions mean a snapshot is not a fingerprint of every byte in the directory. Large assets, ignored data, environment changes, installed dependencies, and external services can change without invalidating the text fingerprint. Verification messages therefore describe the current *scanned source*, not complete reproducibility.
+### 2. Capture the inputs when work can start
 
-The instruction estimate covers standard user/root discovery and recognized fallback names from inspected config. It does not attempt to duplicate Codex's full configuration resolver, profile layering, trust decisions, or managed instruction system. Nested instructions relevant to included files are supplied explicitly. Existing instruction files are not rewritten.
+The dashboard prepares a queued job at dispatch time so it sees edits made by earlier jobs. A dependent job receives short reported results and artifact locations only after its prerequisites succeed. A follow-up can examine an unsuccessful run.
 
-## Execution semantics
+[project.py](../agentctl/project.py) lists candidates through Git when available, filters unsuitable paths, ranks relevant text and discovers guidance. [context.py](../agentctl/context.py) combines the task, required instructions, explicit includes and selected excerpts. If required material will not fit, preparation fails with the budget needed. Optional excerpts can be skipped. The estimate uses UTF-8 byte length and cannot account for every provider tool or instruction.
 
-Scripted Codex is invoked with an argument array and a packet file as stdin; no task text is interpolated into a shell command. Its stdout and stderr are drained concurrently, with a wall-clock deadline and 16 MiB combined output limit. Process groups receive termination on interruption or deadline.
+[runner.py](../agentctl/runner.py) records the snapshot at preparation. Before executing a saved packet it checks the packet digest, scanned source and observed guidance. For managed runs it also checks the source and frozen definitions. Editing a prepared packet or changing the project can therefore require a fresh run.
 
-The provider's `turn.completed` event, successful exit, and absence of reported failure determine `completed`. A zero exit alone is insufficient. Unknown event shapes remain in raw logs. Usage is stored only when reported; missing counts are not treated as zero cost.
+### 3. Control execution and delegation
 
-Interactive Codex is attached to the terminal. Its exit only establishes that the UI closed; the stored status is `interactive_closed`. Its usage and final answer are not available to this wrapper.
+The dashboard holds a project controller lock and takes the operation lock while jobs are active. Standalone readers can overlap up to the worker limit. Writers, OpenCode jobs and managed workflows take exclusive turns in a checkout. Glass serializes local model use with a per-user lock. Other editors and unrelated programs can still change files.
 
-Direct local analysis runs the HTTP client in a child process with no execution tools supplied to the model. Terminating that client bounds the wrapper; a server can take additional time to release a disconnected request. The model server is a separate process shared across sessions, rather than a separate model allocation per agent.
+[processes.py](../agentctl/processes.py) manages POSIX process groups and [Windows Job Objects](../agentctl/windows_process.py). The scripted runner drains stdout and stderr together, checks cancellation and deadlines, and limits their combined output to 16 MiB. The Codex planner writes its requests in order on a separate thread so a child that stops reading stdin cannot prevent cancellation.
 
-## Scheduling
+[feedback_worker.py](../agentctl/feedback_worker.py) starts the controller in a child process. [AgentRuntime](../agentctl/agent_runtime.py) owns the workflow state, including budgets, role assignments, tool receipts, messages and review history. It runs prerequisites before the lead. A workflow with a planner first validates the operator's requirements and passes prerequisite findings to a read-only planning call.
 
-The default planner chooses either one writer or up to two focused readers followed by one writer. Its task matching is heuristic and intended to be reviewed. An explicit JSON graph is the contract for a team run.
+- [codex_plan.py](../agentctl/codex_plan.py) sends the request inline. A completed Codex turn missing a native plan gets one more turn in the same thread. Failed or interrupted turns stop immediately.
+- [plan_repair.py](../agentctl/plan_repair.py) handles a bad assumption. If two roles locate the CSV exporter in a different file, the controller groups their reports by plan step, checks each citation, and asks for one replacement line. It checks the citations again before saving. A second failure of the corrected step blocks the run. Partial edits remain available.
+- [native_peer.py](../agentctl/native_peer.py) delivers hosted Codex and OpenCode roles inline. Experimental `codex-local` receives a role file reference to preserve its small packet allowance. Direct Ollama uses a bounded packet and has no direct shell or file tools.
+- A role can ask Glass to invoke an assigned peer. With automatic transport a writable Codex caller exits before Glass runs its peer, keeping the caller from editing during the peer's snapshot. Explicit MCP can keep the session live. [tool_broker.py](../agentctl/tool_broker.py) and [mcp_bridge.py](../agentctl/mcp_bridge.py) route native tool calls. [claude_bridge.py](../agentctl/claude_bridge.py) exposes assigned SDK tools.
 
-Readers can run together. A writer waits until all active workers finish, then runs exclusively. Local requests are limited to one inside the scheduler and protected by a per-user advisory lock across agentctl projects. Calls from unrelated programs are outside that lock; set Ollama's own concurrency to one as well.
+### 4. Decide what the result establishes
 
-Nested Codex multi-agent tools are disabled for these managed runs. There is no recursion, automatic retry loop, auto-merge, or automatic deployment to a remote host. The operation lock prevents two cooperating agentctl commands from changing the same project simultaneously. It is not a security sandbox.
+| Signal | What it establishes |
+| --- | --- |
+| Scripted run `completed` | The process exited cleanly and reported completion without a reported failure. An interactive Codex session instead records `interactive_closed`. |
+| Single workflow `completed` | The lead returned, configured checks passed on the current scanned source, and no integrity failure was recorded. |
+| Feedback outcome `accepted` | The independent reviewer accepted the result and the controller's required check and integrity gates passed. With no required checks, acceptance supplies no test result. |
+| Current passing check | A specific command and any configured output contract passed on the current scanned source. Unchecked behavior remains open. |
 
-Write scopes are post-run audits. Violations are reported and preserved for review, because automatic rollback could destroy unrelated changes. The audit compares two views: hashed scanned text, and signatures of every other file Git reports (any type or size; untracked dependency/build folders such as node_modules are skipped). Protected files are compared separately: `.agentctl/agents.json`, `config.toml`, `dashboard-settings.json`, `.gitignore`, `.agentctlignore`, `.git/config`, `.git/info/exclude` and `.git/hooks/*`. A change to any of them during a run is a scope violation whatever the write scope, because they decide what later runs execute. The Codex sandbox remains the tool-execution boundary. v0.1 deliberately serializes writers instead of implementing worktree merging.
+A worker submits its result to Glass. The controller runs required checks and invokes the reviewer. A reviewer can request another iteration, reject the result or accept it. [evidence.py](../agentctl/evidence.py) resolves project command IDs and source citations against the run. Finding the cited line establishes its location. The reviewer still has to judge the claim.
 
-## Continuation
+A process can finish cleanly while the workflow reports `rejected`, `checks_failed` or `limit_reached`. The CLI and dashboard dependency handoff use `run_succeeded` to evaluate both levels. Inspect `loop_outcome` alongside `status`.
 
-`checkpoint` writes the observed source state, run status, explicit check evidence, user notes, and next action. `resume` re-scans current files and constructs a fresh packet. It maintains a stable original objective rather than nesting the full sequence of prior task prompts. It carries a bounded handoff and surfaces detected file changes.
+Workflow deadlines and reported-cost thresholds apply across calls. Optional count limits cap turns, tools, calls and iterations. Missing usage reports leave cost unknown. See [limits and exit status](REFERENCE.md).
 
-For long-lived work, store durable design choices in the project's normal documentation. The handoff should contain only active state and links to that documentation. Refresh a checkpoint at task boundaries, not after every message.
+## What a snapshot covers
 
-## Extension order
+Glass uses two comparisons because freshness and write auditing answer different questions.
 
-1. Add a model-specific tokenizer if measurements show the estimator matters; keep unknown runtime overhead explicit.
-2. Add syntax-aware retrieval when filename and lexical ranking misses important dependencies.
-3. Add measured routing based on representative successful tasks, latency, and total reported tokens.
-4. Isolated worktrees and an integration stage now exist for swarm candidates (see below). Extending them to `team` graphs and the dashboard scheduler, and combining non-conflicting changes from several candidates, remain open.
-5. Add a structured planning model as an opt-in capability; retain deterministic graph validation.
-6. Add remote deployment only with explicit host configuration and an accountable process lifecycle.
+1. **Freshness** uses a fingerprint of scanned text paths and hashes. A check that observed changing source, or whose fingerprint differs from the current one, is stale. Ignored data, external services, dependencies and environment variables can still change the result.
+2. **Write auditing** also compares observed signatures for other candidate files, subject to scan and hashing limits. A file moving across the text scan limit retains its identity when both views have a content hash. Glass checks protected configuration and Git hooks separately. It reports out-of-scope changes and leaves the files in place so the operator can inspect concurrent edits.
 
-The first release uses SQLite and files so its behavior can be inspected without running another database or web service.
+Glass file tools check paths before writing. External CLI processes use their own permissions. Scope audits detect observed changes after execution and cannot prevent every write. The Git command wrapper disables several configured helpers, including repository hooks and filesystem monitors. Repository-configured clean and smudge filters can still run. See [safety and storage](SAFETY_AND_STORAGE.md).
 
-## Swarm workflows and worktree integration
+## When writers can run in parallel
 
-A swarm's feedback_worker process runs SwarmRuntime instead of the single worker/reviewer loop. SwarmRuntime creates one AgentRuntime per candidate slot, rooted at that slot's worktree. All file tools, scope audits, snapshots, project commands and CLI peers therefore operate on the candidate's files. Each child runtime defers cancellation, wall-clock and cost limits to the swarm. Call, tool and depth limits stay per candidate.
+[SwarmRuntime](../agentctl/swarm.py) gives each candidate a separate [Git worktree](../agentctl/worktree.py) based on the starting working tree. Each candidate has its own files, tools and check results. The swarm shares time and reported-cost limits across candidates and asks critics to rank the eligible results. It keeps the original project locked during the run.
 
-Candidate events are relayed with an actor of the form slot.agent. Checks inside a worktree are therefore never recorded as verification evidence for the user's checkout. Only the integration step emits controller check events against the real project root.
+By default the winner stays separate for review. `agentctl agents apply` or an explicitly enabled `apply_winner` checks the original scanned fingerprint, checks patch applicability, applies to the working tree and reruns configured checks there. A check in a candidate worktree cannot verify the operator's checkout. If integration checks fail, inspect the applied changes before continuing.
 
-The run still holds the project's exclusive operation lock, so no other managed writer changes the checkout while a swarm runs. Integration has three guards:
+## Trace a run on disk
 
-- It compares the current scanned-source fingerprint with the fingerprint taken at the baseline.
-- It runs `git apply --check` before applying.
-- It changes the working tree only, never the index or refs.
+Start with `agentctl status` and use the run ID to locate `.agentctl/runs/<id>/`. The following paths are relative to the project.
 
-CLI-launched Codex and OpenCode peers of a candidate keep their run records inside that candidate's worktree state directory. They are linked from peer.link events.
+| Question | Where to look |
+| --- | --- |
+| Was the job dispatched? | `.agentctl/dashboard-jobs.json` links dashboard jobs to run IDs. Interrupted jobs require an explicit retry. |
+| Which inputs and roles were selected? | `runs/<id>/PACKET.md`, `manifest.json` and, for managed runs, `agents-config.json` under `.agentctl/`. |
+| What did the process emit? | The run's `events.jsonl`, `stderr.log` and `answer.md`. The dashboard shows a bounded view of the logs. |
+| Why did the controller stop? | The run's `loop/state.json`, `loop/events.jsonl`, optional `loop/plan.md` and `loop/messages.jsonl`. |
+| Which checks are still current? | [Store](../agentctl/common.py) keeps run records in `.agentctl/state.sqlite3`. `agentctl status <id>` compares check evidence with a fresh snapshot. |
+| What carries into the next session? | `checkpoint` writes `.agentctl/HANDOFF.md` and `.agentctl/handoff.json`. `resume` constructs a new packet from the original objective, a bounded handoff and observed changes. |
 
-## Version 0.3 dashboard
-
-Version 0.4 adds an explicit feedback controller above the individual agent runtimes. Each iteration runs the configured worker, command checks and a read-only reviewer. The controller validates the decision and check freshness before accepting; revision feedback is addressed back to the worker for a new bounded iteration. This behavior is separate from the legacy fixed workflow graphs.
-
-SDK sessions expose only assigned custom tools and explicit MCP servers. Named peer calls select a configured backend; Codex/OpenCode/local peers reuse the existing runner. Codex and OpenCode peers with Glass actions receive those tools over MCP for the whole invocation (`tool_broker.py`, `mcp_bridge.py`); Ollama peers use one operation per provider turn. A native session holds the action guard while it runs. Work done on its behalf (relayed project commands, delegated peers and their tools) may enter the guard through the delegation chain (`CALL_CHAIN`); unrelated work waits. Native Codex peers receive an output schema. File and command actions remain serialized inside the managed workflow, which owns the project's exclusive operation lock.
-
-The GUI monitors managed runs launched either by the dashboard or by the CLI. It preserves ownership: terminal-launched processes remain controlled in their terminal, while project-local mailbox feedback can be queued from either surface. Required command checks are also recorded as normal verification evidence, including output-contract failure and scanned-source freshness.
-
-The GUI controller calls the existing prepare_run/execute_run functions. It prepares context at dispatch time, retains their freshness guards and preserves completion/verification semantics. Optional runner callbacks expose process IDs and live metadata; raw stdout and stderr are still drained together with deadlines and output bounds.
-
-The dashboard owns one project controller lock and takes the existing operation lock while its managed jobs are active. It schedules readers together and writers exclusively, including OpenCode jobs whose CLI-managed permissions are not represented as OS sandboxing. Built-in workflow role contracts compile through the existing validator; GUI dependencies pass bounded reported results with artifact paths.
-
-The frontend uses local HTML/CSS/JavaScript and polls an HTTP API protected by a session cookie from a single-use terminal link plus a header token. It renders provider content as text nodes. No network-loaded interface libraries, frontend build tools or third-party Python dependencies are required.
-
-The OpenCode adapter uses its installed CLI's JSON interface and file attachments. A private standalone server is requested when supported. OpenCode authentication, provider routing and tool permission enforcement remain OpenCode responsibilities. Native subagents are discouraged in the task contract; only top-level managed jobs are controlled by this scheduler.
-
-Connection hints expose allowlisted configuration fields. Live TCP samples use Linux process descriptors and network tables; neither is treated as proof of provider authentication or billing. No reverse DNS queries or external connection probes are made.
+For executable examples, start with [template tests](../tests/test_workflows_catalog.py), [plan repair](../tests/test_plan_repair.py), [evidence](../tests/test_evidence.py), [dashboard scheduling](../tests/test_dashboard.py) and [swarm integration](../tests/test_swarm.py).

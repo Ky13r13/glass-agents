@@ -4,6 +4,8 @@
 
 Glass is a local agent dashboard for **Claude Agent SDK, Codex, OpenCode, and Ollama**. Its CLI is `agentctl`. Attach agent definitions to a project, delegate to named peers, and follow their messages on the communication map. The dashboard supports Python 3.11+ on Linux, WSL, and native Windows. Managed agent workflows use optional dependencies.
 
+The [architecture guide](docs/ARCHITECTURE.md) follows a bug fix from the launch request to the files and check results Glass saves. It includes a dry run you can try without signing in to a provider.
+
 ## Open the dashboard
 
 If the browser stays on the sign-in page, allow cookies for 127.0.0.1 and paste the newest complete link including `?token=…` into the address bar.
@@ -74,9 +76,9 @@ To give your lead Ponytail, add `"skills": ["ponytail"]` to its declaration in `
 
 The controller runs **worker → command checks → reviewer → revision**, until accepted, rejected or bounded. Failed required checks cannot be overridden by a favorable reviewer response. The default skeleton has no command gates, so its initial acceptance is advisory review.
 
-Glass keeps ordinary findings separate from blocked steps and checks each blocked step's citation before requesting a correction.
+Glass keeps ordinary findings separate from blocked steps. When several agents report the same blocked step, Glass checks all their citations and asks the planner for one correction. A stale citation or a second failure after correction stops the run.
 
-Glass includes managed CLI role instructions in the run packet. If two consecutive reviews report inaccessible role instructions and scanned source stays unchanged, Glass stops the revision loop with a blocked status.
+Glass includes hosted Codex and OpenCode role instructions in the run packet. Experimental `codex-local` uses a separate role file to keep its prompt small. If two consecutive reviews report inaccessible role instructions and scanned source stays unchanged, Glass stops the revision loop with a blocked status.
 
 In automatic mode, writable Codex agents with peers end their turn before Glass starts a delegate. This prevents edits during a read-only peer's inspection. Returning the worker result hands it to Glass for configured checks and independent review.
 
@@ -290,7 +292,7 @@ See [Workflow agents](docs/WORKFLOW_AGENTS.md) for commands and [Automation and 
 ## Further documentation
 
 - [Linux and GTX 1050 Ti setup](docs/LINUX_SETUP.md)
-- [Architecture, data flow, and extension points](docs/ARCHITECTURE.md)
+- [Architecture, data flow, and run evidence](docs/ARCHITECTURE.md)
 - [Configuration and command reference](docs/REFERENCE.md)
 - [Implemented scope and roadmap](docs/ROADMAP.md)
 - [Validation record](docs/VALIDATION.md)
