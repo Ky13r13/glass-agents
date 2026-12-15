@@ -478,6 +478,9 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
                      ask=None, replicas=None, rounds=None, template=None, expected_agent_digest=None, allow_swarm=True,
                      requirements=None, interactive_requirements=False, resume_from=None):
     from .runner import prepare_run
+    # Match the project root used by config_path and the CLI, even when the
+    # caller supplied a Windows short path for the template's run folder.
+    root = Path(root).resolve()
     if template is not None:
         # A built-in template is Glass-owned and defines no project commands, so it needs no approval.
         config, source = template, None

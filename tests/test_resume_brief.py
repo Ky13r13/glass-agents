@@ -83,6 +83,8 @@ class ResumeBrief(BaseWorkspace):
 
     def test_template_resume_keeps_its_own_frozen_definition(self):
         first = prepare_template(self.root, self.cfg, "bugfix", "Fix CSV", write_scope=["src"])
+        self.assertEqual(Path(first["root"]), self.root.resolve())
+        self.assertTrue(Path(first["agents_config_source"]).is_relative_to(self.root.resolve()))
         second = self.prepare("resume", "--run", first["id"])
         frozen = Path(second["folder"]) / "agents-config.json"
         self.assertEqual(Path(second["agents_config_source"]), frozen)
