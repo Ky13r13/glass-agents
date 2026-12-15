@@ -135,6 +135,9 @@ def codex_command(cfg, root, output_path, permission, model=None, backend="codex
 def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", includes=(), budget=None,
                 carry="", extra="", parent=None, model=None, write_scope=None, managed_contract=None, mcp_bridge=None,
                 tool_timeout=None):
+    # Use one spelling for frozen configuration and guidance paths, including
+    # when a Windows caller supplies a short directory alias.
+    root = Path(root).resolve()
     if backend == "opencode" and permission != "workspace-write":
         raise UserError("OpenCode runs use CLI-managed permissions and require workspace-write exclusive scheduling.")
     if backend == "claude-sdk" and permission != "workspace-write":
@@ -162,6 +165,7 @@ def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", 
 
 
 def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observer=None, *, operator_access=None):
+    root = Path(root).resolve()
     folder = Path(record["folder"])
     expected_root = state_dir(root).resolve()
     if not folder.resolve().is_relative_to(expected_root):
