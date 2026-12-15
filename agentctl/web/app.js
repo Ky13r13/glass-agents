@@ -885,27 +885,44 @@ function modelPicker(id, backend, selected = '') {
   };
 }
 function accessOptions(model = '') {
-  const backend = $('launch-backend').value, select = $('launch-permission');
+  const workflow = $('launch-workflow').value;
+  const template = state?.workflows.find(item => item.name === workflow);
+  const managed = workflow.startsWith('managed:');
+  const runtime = $('launch-backend');
+  $('launch-name').disabled = !!template;
+  runtime.disabled = managed;
+  if (managed) runtime.value = 'claude-sdk';
+  runtime.querySelector('[value="claude-sdk"]').textContent = template ? 'Claude Agent SDK' : 'Managed agents (agents.json)';
+  const backend = runtime.value, select = $('launch-permission');
   select.replaceChildren();
-  const options = backend === 'claude-sdk' ? [['workspace-write', 'Scopes from agents.json']] : backend === 'opencode' ? [['workspace-write', 'OpenCode permissions · exclusive']] :
+  const options = template ? [template.writes ? ['workspace-write', 'Template scopes · exclusive'] : ['read-only', 'Read-only template']] :
+    backend === 'claude-sdk' ? [['workspace-write', 'Scopes from agents.json']] : backend === 'opencode' ? [['workspace-write', 'OpenCode permissions · exclusive']] :
     backend === 'local' || backend === 'codex-local' ? [['read-only', 'Read-only']] :
     [['read-only', 'Read-only'], ['workspace-write', 'Can write · exclusive']];
   for (const [value, text] of options) { const option = node('option', '', text); option.value = value; select.append(option); }
-  $('launch-note').textContent = backend === 'claude-sdk' ? 'Runs a workflow from .agentctl/agents.json using its saved roles.' :
+  $('launch-note').textContent = template ? template.description :
+    backend === 'claude-sdk' ? 'Runs a workflow from .agentctl/agents.json using its saved roles.' :
     backend === 'opencode' ? 'Uses your OpenCode permissions; runs alone in this project.' : ['local', 'codex-local'].includes(backend) ? 'Uses the experimental Ollama connection. Select its default in Connections.' : 'Uses your existing CLI login. Writers run one at a time.';
   modelPicker('launch-model', backend, model);
 }
 function openLaunch(job) {
-  $('launch-form').reset(); $('launch-name').disabled = false; $('launch-backend').disabled = false;
+  $('launch-form').reset();
   $('launch-submit').textContent = 'Launch';
   if (job) {
     $('launch-name').value = job.name; $('launch-goal').value = job.goal;
-    $('launch-backend').value = job.backend;
+    $('launch-backend').value = job.template ? job.template_backend || 'codex' : job.backend;
     $('launch-includes').value = (job.includes || []).join('\n');
-    if (job.backend === 'claude-sdk') { $('launch-workflow').value = 'managed:' + (job.agent_workflow || 'default'); $('launch-backend').disabled = true; }
+    if (job.template || job.backend === 'claude-sdk') {
+      const workflow = job.template || 'managed:' + (job.agent_workflow || 'default');
+      $('launch-workflow').value = workflow;
+      if ($('launch-workflow').value !== workflow) {
+        toast('The original workflow is unavailable. Choose a new workflow to launch.');
+        return;
+      }
+    }
   }
   accessOptions(job?.model || '');
-  if (job) $('launch-permission').value = job.permission;
+  if (job && !job.template) $('launch-permission').value = job.permission;
   $('launch-dialog').showModal(); setTimeout(() => $('launch-goal').focus(), 20);
 }
 for (const item of document.querySelectorAll('[data-view]')) item.addEventListener('click', () => setView(item.dataset.view));
@@ -955,11 +972,7 @@ $('inspector-message').addEventListener('click', () => {
 });
 $('launch-backend').addEventListener('change', () => accessOptions());
 $('launch-workflow').addEventListener('change', () => {
-  const value = $('launch-workflow').value, managed = value.startsWith('managed:');
-  $('launch-name').disabled = !!value && !managed;
-  $('launch-backend').disabled = managed;
-  if (managed) $('launch-backend').value = 'claude-sdk';
-  else if ($('launch-backend').value === 'claude-sdk') $('launch-backend').value = 'codex';
+  if (!$('launch-workflow').value && $('launch-backend').value === 'claude-sdk') $('launch-backend').value = 'codex';
   accessOptions();
 });
 $('launch-form').addEventListener('submit', async e => {
@@ -967,7 +980,7 @@ $('launch-form').addEventListener('submit', async e => {
   const spec = {name: $('launch-name').value, goal: $('launch-goal').value, backend: $('launch-backend').value,
     permission: $('launch-permission').value, model: $('launch-model').value,
     includes: $('launch-includes').value.split('\n').map(s => s.trim()).filter(Boolean), workflow: $('launch-workflow').value};
-  if (spec.backend === 'claude-sdk' && !spec.workflow.startsWith('managed:')) spec.workflow = 'managed:default';
+  if (spec.backend === 'claude-sdk' && !spec.workflow) spec.workflow = 'managed:default';
   if (spec.workflow.startsWith('managed:')) { spec.agent_workflow = spec.workflow.slice('managed:'.length); spec.workflow = ''; spec.backend = 'claude-sdk'; }
   try {
     const result = await reviewedRequest(spec.workflow ? '/api/workflow' : '/api/jobs', spec);

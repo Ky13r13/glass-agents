@@ -21,6 +21,7 @@ import webbrowser
 from . import __version__
 from .access_review import review as describe_access, fingerprint
 from .adapters import connection_info, event_summary, process_connections, provider_argv
+from .agent_config import run_succeeded
 from .common import (Store, UserError, executable_setting, load_config, lock, new_id, now, read_text, run_command,
                      safe_terminal, save_user_settings, state_dir, user_config_dir, user_config_path, user_setting, write_json)
 from .skills import read_skill
@@ -328,9 +329,15 @@ class Dashboard:
                         carry = f"Previous task: {old['goal']}\nReported result:\n{prior.get('answer_excerpt', '')}"
                 for ident in job["depends_on"]:
                     dep = self.find(ident)
-                    if dep.get("run_id"):
-                        prior = Store(self.root).get(dep["run_id"])
-                        dependencies.append(f"{dep['name']}: {prior.get('answer_excerpt', '')[:1800]}\nArtifacts: {prior['folder']}")
+                    # A managed process can exit cleanly with a rejected review
+                    # or failed checks. Apply the CLI's success rule before handoff.
+                    prior = Store(self.root).get(dep["run_id"]) if dep.get("run_id") else None
+                    if not prior or not run_succeeded(prior):
+                        outcome = (prior.get("loop_outcome") or prior["status"]) if prior else "missing run"
+                        job.update(status="blocked", finished=now(),
+                                   error=f"Dependency {dep['name']} did not succeed ({outcome}).")
+                        return
+                    dependencies.append(f"{dep['name']}: {prior.get('answer_excerpt', '')[:1800]}\nArtifacts: {prior['folder']}")
             if stop.is_set():
                 raise UserError("Run cancelled before context preparation.")
             if job.get("template"):
@@ -656,14 +663,19 @@ class Dashboard:
                 line = handle.readline(1024 * 1024 + 1)
                 if not line:
                     break
+                if len(line) > 1024 * 1024:
+                    # readline's size limit can split an already complete event.
+                    # Advance only once we have the whole record, even across polls.
+                    while line and not line.endswith(b"\n"):
+                        line = handle.readline(1024 * 1024)
+                    if not line and rec["status"] == "running":
+                        handle.seek(start)
+                        break
+                    events.append({"kind": "status", "label": "Large event", "text": "Inspect the raw log locally."})
+                    continue
                 if not line.endswith(b"\n") and rec["status"] == "running":
                     handle.seek(start)
                     break
-                if len(line) > 1024 * 1024:
-                    events.append({"kind": "status", "label": "Large event", "text": "Inspect the raw log locally."})
-                    while line and not line.endswith(b"\n"):
-                        line = handle.readline(1024 * 1024)
-                    continue
                 try:
                     event = json.loads(line)
                     if not isinstance(event, dict):

@@ -9,6 +9,42 @@ from test_agents import BRIEF, RuntimeWorkspace, fake_sdk
 
 
 class PlanLimits(unittest.TestCase):
+    def test_cancellation_releases_stalled_inline_request(self):
+        import asyncio
+        from pathlib import Path
+        import threading
+        from unittest.mock import Mock
+        from agentctl.codex_plan import codex_plan
+        from agentctl.common import UserError
+
+        runtime = Mock(root=Path.cwd(), loop_folder=Path.cwd(), cfg={"codex_bin": "codex"},
+                       stop=threading.Event(), state={"usage": {}})
+        runtime.agent_spec.return_value = {}
+        terminated = threading.Event()
+        released = []
+
+        def write(data):
+            if b"turn/start" in data:
+                # The server stopped reading. Only process teardown unblocks stdin.
+                runtime.stop.set()
+                released.append(terminated.wait(5))
+
+        def incoming(proc, check):
+            yield {"id": 1}
+            yield {"id": 2, "result": {"thread": {"id": "t"}, "sandbox": {"type": "readOnly"},
+                                       "model": "fixture"}}
+            self.assertTrue(runtime.stop.wait(5))
+            check()
+
+        with patch("agentctl.codex_plan.write_text"), patch("agentctl.codex_plan.managed_process") as process, \
+                patch("agentctl.codex_plan.messages", incoming):
+            proc = Mock()
+            proc.stdin.write.side_effect = write
+            process.return_value.__enter__.return_value = (proc, lambda grace: terminated.set())
+            with self.assertRaisesRegex(UserError, "planning cancelled"):
+                asyncio.run(codex_plan(runtime, "lead", "x" * 120000, "fixture"))
+        self.assertEqual(released, [True])
+
     def test_long_plan_and_concise_error(self):
         from agentctl.agent_config import validate_value
         from agentctl.common import UserError

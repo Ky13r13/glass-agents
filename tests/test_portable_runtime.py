@@ -35,6 +35,31 @@ Path(sys.argv[1]).write_text(json.dumps(result), encoding="utf-8")
 
 
 class PortableRuntime(unittest.TestCase):
+    def test_running_event_feed_skips_complete_large_lines_only(self):
+        dashboard = Dashboard(self.root)
+        self.addCleanup(dashboard.close)
+        folder = self.root / ".agentctl" / "runs" / "fixture"
+        folder.mkdir(parents=True)
+        path = folder / "events.jsonl"
+        record = {"folder": str(folder), "status": "running"}
+        with patch.object(dashboard, "run_record", return_value=record):
+            path.write_bytes(b'{"text":"' + b"x" * (1024 * 1024))
+            pending = dashboard.events("fixture")
+            self.assertEqual((pending["events"], pending["offset"]), ([], 0))
+            with path.open("ab") as log:
+                log.write(b'"}\n{"type":"turn.completed"}\n')
+                partial = log.tell()
+                log.write(b'{"type":"pending"')
+            page = dashboard.events("fixture")
+            self.assertEqual(page["events"][0]["label"], "Large event")
+            self.assertEqual(page["events"][1]["raw_type"], "turn.completed")
+            self.assertEqual(page["offset"], partial)
+            with path.open("ab") as log:
+                log.write(b'}\n')
+            tail = dashboard.events("fixture", page["offset"])
+            self.assertEqual([event["raw_type"] for event in tail["events"]], ["pending"])
+            self.assertEqual(tail["offset"], path.stat().st_size)
+
     def test_codex_local_keeps_large_role_out_of_packet(self):
         import asyncio
         from unittest.mock import Mock
@@ -381,7 +406,9 @@ class ClaudeSDKClient:
         from agentctl.common import write_json
         from agentctl.dashboard_teams import read_team_config
 
-        project = self.root / "project"
+        # Windows TEMP may use a short path. Saved jobs require the canonical
+        # project path used by the dashboard when the operator approved it.
+        project = self.root.resolve() / "project"
         project.mkdir()
         initialize(project)
         initialize_agents(project)
@@ -396,7 +423,9 @@ class ClaudeSDKClient:
                 side_effect=lambda *args, **kwargs: dict(args[2], status="completed", loop_outcome="completed")) as run:
             self.assertEqual(tasks.run_job(path, "stale"), 1)
             run.assert_not_called()
-            self.assertEqual(tasks.run_job(path, tasks.job_digest(job)), 0)
+            status = tasks.run_job(path, tasks.job_digest(job))
+            result = json.loads(tasks.job_path(directory, path.stem, "-result.json").read_text(encoding="utf-8"))
+            self.assertEqual(status, 0, result["detail"])
             self.assertEqual(run.call_args.args[1]["web_research"], "off")
             config["agents"]["worker"]["instructions"] = "Changed after approval."
             write_json(project / ".agentctl/agents.json", config)

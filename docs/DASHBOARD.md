@@ -105,7 +105,7 @@ Up to max_workers Codex readers can overlap. A writer waits for all managed read
 
 Follow-ups start fresh processes and carry the previous reported result with current source. They do not replay the complete conversation or inject keystrokes into an existing terminal. CLI-native session IDs remain visible for manual inspection.
 
-Workflow dependencies pass bounded reported results and artifact references to later roles. A dependency's successful execution unblocks its next job; it does not independently establish correctness. A failed or cancelled dependency blocks dependent jobs.
+Dashboard jobs can pass a short reported result and artifact references to dependent jobs. A managed dependency must also meet the CLI success rule. A rejected review, failed required checks or exhausted budget blocks dependent jobs even when the controller process exited cleanly. A follow-up remains available for inspecting or revising the previous result.
 
 Closing a browser tab leaves the local server running. Ctrl+C in the server terminal cancels managed jobs and verification processes. After a crash/restart, unfinished records become interrupted; the app requires an explicit new run instead of automatically repeating actions.
 

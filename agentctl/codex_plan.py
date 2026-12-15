@@ -1,6 +1,7 @@
 """Request a native Codex plan through the installed app-server."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 import subprocess
@@ -45,16 +46,26 @@ async def codex_plan(runtime, actor, prompt, call_id):
     model = runtime.agent_spec(actor).get("model")
 
     def run(stop):
+        writes = []
+
         def check():
             if stop.is_set():
                 raise UserError("Codex planning cancelled.")
             runtime.budget()
+            for pending in writes:
+                if pending.done():
+                    pending.result()
 
         with managed_process(argv, cwd=runtime.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE) as (proc, terminate):
-            def send(message):
-                proc.stdin.write(json.dumps(message).encode() + b"\n")
+                             stderr=subprocess.PIPE) as (proc, terminate), ThreadPoolExecutor(max_workers=1) as writer:
+            def write(data):
+                proc.stdin.write(data)
                 proc.stdin.flush()
+
+            def send(message):
+                # An inline request can fill stdin. Keep draining both output
+                # pipes and checking cancellation while the ordered writes run.
+                writes.append(writer.submit(write, json.dumps(message).encode() + b"\n"))
 
             plan = thread = turn = None
             request_id = 3
@@ -127,6 +138,7 @@ async def codex_plan(runtime, actor, prompt, call_id):
                                     "No native Plan item was received. Use the same request. " + instruction}]
                                 send({"id": request_id, "method": "turn/start", "params": turn_params})
             finally:
+                # Release any blocked write before joining the writer thread.
                 terminate(1)
 
     usage_fields = {"input_tokens": "inputTokens", "cached_input_tokens": "cachedInputTokens",

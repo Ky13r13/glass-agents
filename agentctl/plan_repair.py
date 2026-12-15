@@ -42,6 +42,38 @@ async def request_plan(runtime, task, output):
     return text
 
 
+def step_reports(blocker):
+    return [blocker, *blocker.get("additional_reports", [])]
+
+
+def queue_blocker(state, blocker):
+    """Collect all reports for a step before spending its one correction."""
+    if "active_blocker" not in state:
+        state["active_blocker"] = blocker
+        return True
+    for step in [state["active_blocker"], *state.get("pending_blockers", [])]:
+        if step["step"] != blocker["step"]:
+            continue
+        if any(r["assumption"] == blocker["assumption"] and r["evidence"] == blocker["evidence"]
+               for r in step_reports(step)):
+            return False
+        step.setdefault("additional_reports", []).append(blocker)
+        return True
+    state.setdefault("pending_blockers", []).append(blocker)
+    return True
+
+
+def blocker_evidence(runtime, blocker, *, require_current=False):
+    current = snapshot(runtime.root, runtime.cfg)
+    evidence = []
+    for report in step_reports(blocker):
+        receipts = iteration_evidence(runtime, report, [], current)
+        if require_current and (len(receipts) != 1 or receipts[0]["status"] not in {"source located", "passed", "failed"}):
+            raise PlanBlocked("A current Glass check or inspectable source line is needed for: " + report["assumption"])
+        evidence.extend(receipts)
+    return evidence
+
+
 async def repair_step(runtime, blocker):
     plan = runtime.state["plan"]
     lines = plan.split("\n")
@@ -52,11 +84,13 @@ async def repair_step(runtime, blocker):
     changes = runtime.state.setdefault("plan_revisions", [])
     if any(change["line"] == number for change in changes):
         raise PlanBlocked(f"Corrected step {number} is still blocked: " + blocker["assumption"])
-    citation = blocker["evidence"][0]
     detail = ""
-    if "check_id" in citation:
-        check = runtime.state["tool_results"][citation["check_id"]]
-        detail = "\nRecorded check output: " + json.dumps(check["error"] or check["result"], ensure_ascii=False)[:800]
+    for report in step_reports(blocker):
+        citation = report["evidence"][0]
+        if "check_id" in citation:
+            check = runtime.state["tool_results"][citation["check_id"]]
+            detail += f"\nRecorded check output ({citation['check_id']}): " + json.dumps(
+                check["error"] or check["result"], ensure_ascii=False)[:800]
     task = (f"Blocked step {number}: {original}\nBuild scope: {json.dumps(runtime.agent_spec(runtime.lead)['write_scope'])}"
             f"\nWorker report: {json.dumps(blocker, ensure_ascii=False)}" + detail)
     try:
@@ -84,9 +118,7 @@ async def repair_step(runtime, blocker):
 
 
 def check_blocker(runtime, blocker):
-    receipts = iteration_evidence(runtime, blocker, [], snapshot(runtime.root, runtime.cfg))
-    if len(receipts) != 1 or receipts[0]["status"] not in {"source located", "passed", "failed"}:
-        raise PlanBlocked("A current Glass check or inspectable source line is needed for: " + blocker["assumption"])
+    blocker_evidence(runtime, blocker, require_current=True)
 
 
 async def build(runtime, actor, task):
