@@ -66,9 +66,33 @@ class PlanRepairTests(RuntimeWorkspace):
         self.assertEqual(state["plan_revisions"][0]["before"], "Change old_export.py.")
         self.assertEqual(len(state["history"]), 1)
 
+    def test_mixed_findings_and_distinct_blocked_steps(self):
+        async def driver(rt, actor, prompt, stack, reviewer):
+            if actor == "advisor":
+                active = rt.state.get("active_blocker")
+                return {"plan": f"Inspect step {active['step']}." if active else PLAN}
+            if rt.state.get("plan_revisions"):
+                return {"summary": "Finished.", "artifacts": [], "claims": []}
+            result = blocked(SOURCE)
+            claim = result["claims"][0]
+            result["claims"].extend([SOURCE, {"unverified": "Pending review"}, claim,
+                                     dict(claim, step=3, blocked="Wrong check")])
+            return result
+
+        rt = self.runtime(driver, single=True)
+        state = self.run_async(rt.run_single())
+        self.assertEqual([change["line"] for change in state["plan_revisions"]], [2, 3])
+        self.assertNotIn("active_blocker", state)
+        self.assertNotIn("pending_blockers", state)
+        self.assertEqual(state["plan"], "Inspect the CLI.\nInspect step 2.\nInspect step 3.")
+
     def test_unknown_receipt_blocks_single_run_before_repair_or_checks(self):
         async def driver(rt, actor, prompt, stack, reviewer):
-            return {"plan": PLAN} if actor == "advisor" else blocked({"check_id": "invented"})
+            if actor == "advisor":
+                return {"plan": PLAN}
+            result = blocked({"check_id": "invented"})
+            result["claims"].append(SOURCE)
+            return result
         rt = self.runtime(driver, single=True)
         state = self.run_async(rt.run_single())
         self.assertEqual((state["status"], state["agent_calls"], state["tool_results"]), ("blocked", 2, {}))

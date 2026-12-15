@@ -19,7 +19,7 @@ BLOCKER = claim_shape(step={"type": "integer", "minimum": 1, "maximum": 3200},
                       blocked={**TEXT, "pattern": r"\S"}, evidence={"anyOf": CITATION_TYPES})
 BUILD_CLAIMS = {**CLAIMS, "items": {"anyOf": [*CLAIMS["items"]["anyOf"], BLOCKER]}}
 BLOCK_INSTRUCTIONS = (
-    'If a plan assumption fails, stop and return exactly one claim: '
+    'If a plan assumption fails, stop at the first blocked step. Return a claims array containing only '
     '{"step":N,"blocked":"the failed assumption","evidence":{...}}. Use the affected step number. '
     "Cite one Glass check_id or a finding, path and line. "
     "Include the step number and its instruction in every delegated brief. Summarize any partial work. "
@@ -75,6 +75,10 @@ async def repair_step(runtime, blocker):
     runtime.state["plan"] = revised
     del runtime.state["active_blocker"]
     runtime.emit("plan.revised", runtime.workflow["planner"], **change)
+    if runtime.state.get("pending_blockers"):
+        runtime.state["active_blocker"] = runtime.state["pending_blockers"].pop(0)
+        if not runtime.state["pending_blockers"]:
+            del runtime.state["pending_blockers"]
     runtime.save()
 
 
@@ -99,8 +103,11 @@ async def build(runtime, actor, task):
         if blocker is None:
             return result
         if runtime.state["integrity_failure"]:
-            raise UserError("Source-scope integrity check failed.")
-        check_blocker(runtime, blocker)
-        await repair_step(runtime, blocker)
-        assignment = (task + "\nResume from the current workspace using the corrected step. Inspect partial work "
+            raise UserError(runtime.state.get("integrity_error") or "Source-scope integrity check failed.")
+        while blocker is not None:
+            runtime.budget()
+            check_blocker(runtime, blocker)
+            await repair_step(runtime, blocker)
+            blocker = runtime.state.get("active_blocker")
+        assignment = (task + "\nResume from the current workspace using the corrected plan. Inspect partial work "
                       "before repeating it. Worker’s prior account: " + result["summary"][:800])
