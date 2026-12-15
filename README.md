@@ -6,6 +6,8 @@ Glass is a local agent dashboard for **Claude Agent SDK, Codex, OpenCode, and Ol
 
 ## Open the dashboard
 
+If the browser stays on the sign-in page, allow cookies for 127.0.0.1 and paste the newest complete link including `?token=…` into the address bar.
+
 On Linux or WSL, run this once from the Glass checkout to make `agentctl` use your current source files:
 
 ~~~bash
@@ -24,7 +26,7 @@ To use your actual project:
 agentctl -C /path/to/your/project dashboard
 ~~~
 
-The dashboard runs at **http://127.0.0.1:8765**. Glass prints a **single-use link** (`http://127.0.0.1:8765/?token=…`) in the terminal and opens it in your browser. Opening the link signs that browser in with a session cookie; the plain address shows a sign-in notice instead, because any local user or program can reach a loopback port. For a second browser, use the fresh link Glass prints after each sign-in. In **Connections**, set the path to your existing Codex or OpenCode executable, then use **New agent** to choose a CLI, model, access mode, task, and optional input files. CLI authentication is reused from your terminal environment. **Check CLI** tests executable discovery/version, not provider authentication.
+The dashboard defaults to **http://127.0.0.1:8765**. On Windows, Glass chooses a free port if 8765 is unavailable. Glass prints a **single-use link** (`http://127.0.0.1:8765/?token=…`) in the terminal and opens it in your browser. Opening the link signs that browser in with a session cookie; the plain address shows a sign-in notice instead, because any local user or program can reach a loopback port. For a second browser, use the fresh link Glass prints after each sign-in. In **Connections**, set the path to your existing Codex or OpenCode executable, then use **New agent** to choose a CLI, model, access mode, task, and optional input files. CLI authentication is reused from your terminal environment. **Check CLI** tests executable discovery/version, not provider authentication.
 
 **Connections → Storage** shows the active install, settings, and project log paths, with **Uninstall Glass** for installer-managed copies. [Safety, storage, and uninstall](docs/SAFETY_AND_STORAGE.md)
 
