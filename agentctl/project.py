@@ -97,8 +97,13 @@ def allowed(root, rel, patterns, links=None):
     p = Path(rel)
     if p.anchor or ".." in p.parts or not p.parts:
         return False
-    if os.name == "nt" and (p.is_reserved() or any(":" in part or part.endswith((".", " ")) for part in p.parts)):
-        return False
+    if os.name == "nt":
+        if hasattr(os.path, "isreserved"):
+            if os.path.isreserved(p):
+                return False
+        elif any(Path(part).is_reserved() or ":" in part or part.endswith((".", " ")) for part in p.parts):
+            # Python 3.11 and 3.12 only check the final component with Path.is_reserved().
+            return False
     if any(part in SKIP_DIRS for part in p.parts) or p.name in SKIP_FILES or secret_path(rel):
         return False
     full = root / p
@@ -275,11 +280,14 @@ def command_candidates(scan):
     for name, content in files.items():
         if Path(name).name == "package.json":
             try:
-                for script in json.loads(content).get("scripts", {}):
-                    if script in {"test", "lint", "build", "typecheck"}:
-                        found.append({"cwd": str(Path(name).parent), "command": f"npm run {script}", "source": name})
-            except (ValueError, AttributeError):
-                pass
+                package = json.loads(content)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(package, dict) or not isinstance(package.get("scripts"), dict):
+                continue
+            for script, command in package["scripts"].items():
+                if script in {"test", "lint", "build", "typecheck"} and isinstance(command, str) and command.strip():
+                    found.append({"cwd": str(Path(name).parent), "command": f"npm run {script}", "source": name})
         if Path(name).name in {"Makefile", "justfile"}:
             for target in re.findall(r"(?m)^([A-Za-z][A-Za-z0-9_-]*)\s*:", content):
                 if target in {"test", "check", "lint", "build"}:
@@ -735,8 +743,14 @@ def changed_since(before, after):
     """
     old, new = before.get("files", {}), after.get("files", {})
     if "observed" in before and "observed" in after:
-        old = {**before["observed"], **old}
-        new = {**after["observed"], **new}
+        # Scan limits can move an unchanged file between plain text hashes and
+        # tagged observations. Compare both using the same digest representation.
+        def signatures(record):
+            values = {path: value.removeprefix("sha256:") for path, value in record["observed"].items()}
+            values.update(record.get("files", {}))
+            return values
+
+        old, new = signatures(before), signatures(after)
     result = {"added": sorted(set(new) - set(old)), "removed": sorted(set(old) - set(new)),
               "changed": sorted(p for p in set(old) & set(new) if old[p] != new[p]),
               "commit_changed": before.get("git", {}).get("commit") != after.get("git", {}).get("commit"),
