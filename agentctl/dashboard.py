@@ -27,7 +27,7 @@ from .common import (Store, UserError, executable_setting, load_config, lock, ne
 from .skills import read_skill
 from .dashboard_teams import agent_file, preview_swarm_example, read_team_config, save_swarm_example, save_team, team_state
 from .draft_session import DraftSession
-from .project import ensure_initialized, initialize, inventory, redact, report
+from .project import ensure_initialized, initialize, inventory, redact, report, snapshot
 from .model_catalog import model_choices
 from .processes import native_argv, split_command
 from .runner import execute_run, prepare_run, verify
@@ -638,6 +638,14 @@ class Dashboard:
             raise UserError("The task has not started yet.")
         return Store(self.root).get(ident)
 
+    def readiness(self, ident):
+        from .readiness import assess
+
+        record = self.run_record(ident)
+        if record.get("workflow_type") != "feedback" or record["status"] not in TERMINAL:
+            raise UserError("Choose a finished feedback workflow to check review readiness.")
+        return assess(record, snapshot(self.root, self.cfg))
+
     def events(self, ident, offset=0):
         rec = self.run_record(ident)
         folder = Path(rec["folder"])
@@ -1051,6 +1059,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/team/draft": dashboard.drafts.status,
                     "/api/retention": lambda: retention.summary(dashboard.root),
                     "/api/run-access": lambda: dashboard.run_access(ident),
+                    "/api/readiness": lambda: dashboard.readiness(ident),
                     "/api/events": lambda: dashboard.events(ident, int(query.get("offset", ["0"])[0])),
                     "/api/artifact": lambda: {"text": dashboard.artifact(ident, query.get("name", [""])[0])},
                     "/api/inspect": lambda: report(inventory(dashboard.root, dashboard.config())),
