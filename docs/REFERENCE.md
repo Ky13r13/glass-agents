@@ -16,7 +16,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `agents message ID --to NAME --text TEXT` | Queue operator feedback for a managed agent. |
 | `agents messages ID [--to NAME]` | Read addressed operator and peer messages in a managed run. |
 | `agents events ID [--follow]` | Inspect the actual event stream. |
-| `dashboard [--port 8765] [--no-browser]` | Open the local browser dashboard through the single-use link it prints. Use Teams to draft agents from a prompt, save project-local definitions, and launch a workflow. |
+| `dashboard [--port 8765] [--no-browser]` | On Windows, Glass chooses a free port if 8765 is unavailable. The single-use link opens a brief sign-in page that forwards to the dashboard. Use Teams to draft agents from a prompt, save project-local definitions, and launch a workflow. |
 | `dashboard --demo` | Preview isolated synthetic CLI activity without connecting a model. |
 | `init [path]` | Create minimal helpers and a fresh repository map; preserve existing guidance/config. |
 | `inspect [--json]` | Read-only inventory, helper recommendations and inferred commands. |

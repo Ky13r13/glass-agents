@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import errno
 import hmac
 import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,7 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -768,6 +770,15 @@ class DashboardServer(ThreadingHTTPServer):
     """
     daemon_threads = True
 
+    if sys.platform == "win32":
+        # Windows SO_REUSEADDR allows two live servers to share launch traffic.
+        allow_reuse_address = False
+        allow_reuse_port = False
+
+        def server_bind(self):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+
     def __init__(self, address, dashboard=None, announce=None):
         self.dashboard = dashboard
         self.project_guard = threading.Lock()
@@ -928,10 +939,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(LOGIN_PAGE % b"This link was already used or is not valid. Use the newest link printed in the "
                               b"terminal where you started <code>agentctl dashboard</code>.", 403, "text/html; charset=utf-8")
                     return
-                # Redirect so the single-use token leaves the address bar and history.
-                self.send(b"", 303, "text/plain; charset=utf-8", headers={
-                    "Location": "/",
-                    "Set-Cookie": f"{self.server.cookie_name}={session}; HttpOnly; SameSite=Strict; Path=/"})
+                headers = {"Set-Cookie": f"{self.server.cookie_name}={session}; HttpOnly; SameSite=Strict; Path=/"}
+                # Start a same-site navigation. A redirect from an external link
+                # can omit the new Strict cookie for the entire redirect chain.
+                if "text/html" in self.headers.get("Accept", ""):
+                    self.send(b'<!doctype html><meta http-equiv="refresh" content="0;url=/">'
+                              b'<title>Opening Glass</title><a href="/">Continue to Glass</a>',
+                              content_type="text/html; charset=utf-8", headers=headers)
+                else:
+                    self.send(b"", 303, "text/plain; charset=utf-8", headers={**headers, "Location": "/"})
                 return
             if not signed_in:
                 self.send(LOGIN_PAGE % b"For your security, Glass only opens from the single-use link printed in the terminal "
@@ -1080,17 +1096,31 @@ def serve_dashboard(root, port=8765, open_browser=True, demo=False):
         dashboard = Dashboard(root)
     server = None
     try:
-        server = DashboardServer(("127.0.0.1", port), dashboard, announce=lambda text: print(text, flush=True))
+        def listen(number):
+            return DashboardServer(("127.0.0.1", number), dashboard, announce=lambda text: print(text, flush=True))
+
+        try:
+            server = listen(port)
+        except OSError as exc:
+            if port != 8765 or sys.platform != "win32" or exc.errno not in (errno.EADDRINUSE, errno.EACCES):
+                raise
+            server = listen(0)
+            print(f"Port 8765 is unavailable. Using port {server.server_port} for this dashboard.", flush=True)
         url = server.launch_url()
         project_message = f"Project: {root}" if root is not None else "Choose a project folder in your browser."
-        print(f"agentctl {__version__} dashboard: http://127.0.0.1:{server.server_port}\n"
+        print(f"agentctl {__version__} dashboard\n"
               f"Open (single-use link): {url}\n{project_message}\n"
               "Press Ctrl+C to stop the dashboard and its managed jobs.", flush=True)
         if demo:
             dashboard.enqueue({"name": "Strategy researcher", "goal": "DEMO: inspect the strategy interface and propose an experiment contract.", "permission": "read-only", "model": "synthetic-fixture"})
             dashboard.enqueue({"name": "Validation reviewer", "goal": "DEMO: inspect the evaluation protocol and report leakage risks.", "permission": "read-only", "model": "synthetic-fixture"})
         if open_browser:
-            webbrowser.open(url)
+            try:
+                opened = webbrowser.open(url)
+            except (OSError, webbrowser.Error):
+                opened = False
+            if not opened:
+                print("Browser launch failed. Copy the entire single-use link above into your browser.", flush=True)
         server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
         pass
