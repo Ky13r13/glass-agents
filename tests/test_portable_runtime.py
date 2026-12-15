@@ -35,6 +35,29 @@ Path(sys.argv[1]).write_text(json.dumps(result), encoding="utf-8")
 
 
 class PortableRuntime(unittest.TestCase):
+    def test_codex_local_keeps_large_role_out_of_packet(self):
+        import asyncio
+        from unittest.mock import Mock
+        from agentctl.common import DEFAULTS
+        from agentctl.context import build_packet
+        from agentctl.native_peer import run_turn
+
+        runtime = Mock(root=self.root, loop_folder=self.root / ".agentctl", cfg=DEFAULTS)
+        runtime.loop_folder.mkdir()
+        runtime.agent_spec.return_value = {"backend": "codex-local", "write_scope": []}
+        role = "Check the behavior against requirements.\n" * 100
+        with patch("agentctl.native_peer.prepare_run", side_effect=UserError("fixture stop")) as prepare:
+            with self.assertRaisesRegex(UserError, "fixture stop"):
+                asyncio.run(run_turn(runtime, "peer", "Review", role, {}, 1, "fixture"))
+        kwargs = prepare.call_args.kwargs
+        packet = kwargs["managed_contract"]
+        path, = runtime.loop_folder.glob("peer-task-*.md")
+        self.assertIn(str(path), packet)
+        self.assertEqual(path.read_text(encoding="utf-8"), role)
+        manifest = build_packet(self.root, DEFAULTS, "Review", runtime.loop_folder, "codex-local",
+                                permission="read-only", budget=kwargs["budget"], managed_contract=packet)
+        self.assertEqual(manifest["budget"], DEFAULTS["local_context_budget"])
+
     def test_codex_planner_receives_inline_request(self):
         import asyncio
         from unittest.mock import Mock

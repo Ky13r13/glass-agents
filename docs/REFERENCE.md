@@ -89,7 +89,7 @@ Edit `.agentctl/config.toml` in the project. Unknown keys are rejected to expose
 
 | Key | Default | Meaning |
 |---|---|---|
-| `context_budget` | 6000 | Estimated supplied prompt + observed guidance for hosted runs. Managed Codex and OpenCode peers add the estimated size of their required inline contract to this allowance. |
+| `context_budget` | 6000 | Estimated supplied prompt + observed guidance for hosted runs. Managed hosted Codex and OpenCode peers add the estimated size of their required inline contract to this allowance. The experimental `codex-local` peer keeps its role in a separate file to fit `local_context_budget`. |
 | `local_context_budget` | 2500 | Estimated starting packet allowance for local routes. |
 | `max_file_bytes` | 98304 | Maximum source file size to read. |
 | `max_files` | 5000 | Maximum eligible text files in an inventory. |
