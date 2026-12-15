@@ -86,6 +86,9 @@ def validate_value(value, schema):
     error = next(validator.iter_errors(value), None)
     if error:
         location = ".".join(str(p) for p in error.path) or "value"
+        if error.validator == "maxLength" and location == "plan":
+            raise UserError(f"Invalid plan: {len(error.instance)} characters exceeds the limit of "
+                            f"{error.validator_value}. Ask the planner for shorter steps.")
         raise UserError(f"Invalid {location}: {error.message}")
 
 

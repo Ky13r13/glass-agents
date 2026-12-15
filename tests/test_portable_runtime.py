@@ -35,6 +35,63 @@ Path(sys.argv[1]).write_text(json.dumps(result), encoding="utf-8")
 
 
 class PortableRuntime(unittest.TestCase):
+    def test_codex_local_keeps_large_role_out_of_packet(self):
+        import asyncio
+        from unittest.mock import Mock
+        from agentctl.common import DEFAULTS
+        from agentctl.context import build_packet
+        from agentctl.native_peer import run_turn
+
+        runtime = Mock(root=self.root, loop_folder=self.root / ".agentctl", cfg=DEFAULTS)
+        runtime.loop_folder.mkdir()
+        runtime.agent_spec.return_value = {"backend": "codex-local", "write_scope": []}
+        role = "Check the behavior against requirements.\n" * 100
+        with patch("agentctl.native_peer.prepare_run", side_effect=UserError("fixture stop")) as prepare:
+            with self.assertRaisesRegex(UserError, "fixture stop"):
+                asyncio.run(run_turn(runtime, "peer", "Review", role, {}, 1, "fixture"))
+        kwargs = prepare.call_args.kwargs
+        packet = kwargs["managed_contract"]
+        path, = runtime.loop_folder.glob("peer-task-*.md")
+        self.assertIn(str(path), packet)
+        self.assertEqual(path.read_text(encoding="utf-8"), role)
+        manifest = build_packet(self.root, DEFAULTS, "Review", runtime.loop_folder, "codex-local",
+                                permission="read-only", budget=kwargs["budget"], managed_contract=packet)
+        self.assertEqual(manifest["budget"], DEFAULTS["local_context_budget"])
+
+    def test_codex_planner_receives_inline_request(self):
+        import asyncio
+        from unittest.mock import Mock
+        from agentctl.codex_plan import codex_plan
+
+        runtime = Mock(root=self.root, loop_folder=self.root / ".agentctl",
+                       cfg={"codex_bin": "codex"}, stop=threading.Event(), state={"usage": {}})
+        runtime.loop_folder.mkdir()
+        runtime.agent_spec.return_value = {}
+        prompt = "INPUT: Review β5\nOUTPUT: Provide numbered steps.\n" + "x" * 30000
+        server = """
+import json, sys
+def receive():
+    return json.loads(input())
+def send(**fields):
+    print(json.dumps(fields), flush=True)
+receive()
+send(id=1, result={})
+receive()
+assert receive()['params']['sandbox'] == 'read-only'
+send(id=2, result=dict(thread=dict(id='t'), sandbox=dict(type='readOnly'), model='fixture'))
+text = receive()['params']['input'][0]['text']
+assert '.agentctl' not in text and 'plan-request-' not in text
+assert 'INPUT: Review β5' in text and 'OUTPUT: Provide numbered steps.' in text
+assert 'x' * 30000 in text
+send(id=3, result=dict(turn=dict(id='turn')))
+send(method='item/completed', params=dict(threadId='t', turnId='turn', item=dict(type='plan', text='Review')))
+send(method='turn/completed', params=dict(threadId='t', turn=dict(id='turn', status='completed')))
+"""
+        with patch("agentctl.codex_plan.provider_argv", return_value=[sys.executable, "-c", server]):
+            result = asyncio.run(codex_plan(runtime, "lead", prompt, "fixture"))
+        self.assertEqual(result, {"plan": "Review"})
+        self.assertEqual((runtime.loop_folder / "plan-request-fixture.md").read_text(encoding="utf-8"), prompt)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

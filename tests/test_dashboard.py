@@ -51,6 +51,35 @@ else:
 '''
 
 
+class BrowserLaunch(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows socket ownership")
+    def test_live_dashboards_cannot_share_a_port(self):
+        with DashboardServer(("127.0.0.1", 0)) as first:
+            with self.assertRaises(OSError), DashboardServer(first.server_address):
+                pass
+
+    def test_browser_opens_project_picker_after_sign_in(self):
+        server = DashboardServer(("127.0.0.1", 0))
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        self.addCleanup(conn.close)
+        link = server.launch_url().split(str(server.server_port), 1)[1]
+        conn.request("GET", link, headers={"Accept": "text/html,application/xhtml+xml"})
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertIn(b'content="0;url=/"', response.read())
+        cookie = response.getheader("Set-Cookie")
+        self.assertIn("SameSite=Strict", cookie)
+        conn.request("GET", "/", headers={"Cookie": cookie.split(";", 1)[0]})
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertIn(b"choose-project.js", response.read())
+        conn.request("GET", link)
+        self.assertEqual(conn.getresponse().status, 403)
+
+
 class DashboardWorkspace(BaseWorkspace):
     def setUp(self):
         super().setUp()

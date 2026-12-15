@@ -4,6 +4,7 @@ import json
 from .common import UserError, write_text
 from .evidence import CITATION_TYPES, CLAIMS, TEXT, claim_shape, iteration_evidence
 from .project import redact, snapshot
+from .task_contract import PLAN_MAX_CHARS
 
 
 class PlanBlocked(UserError):
@@ -14,8 +15,8 @@ class ClarificationNeeded(UserError):
     """The planning lead needs an operator decision."""
 
 
-PLAN_SCHEMA = claim_shape(plan={"type": "string", "minLength": 1, "maxLength": 3200, "pattern": r"\S"})
-BLOCKER = claim_shape(step={"type": "integer", "minimum": 1, "maximum": 3200},
+PLAN_SCHEMA = claim_shape(plan={"type": "string", "minLength": 1, "maxLength": PLAN_MAX_CHARS, "pattern": r"\S"})
+BLOCKER = claim_shape(step={"type": "integer", "minimum": 1, "maximum": PLAN_MAX_CHARS},
                       blocked={**TEXT, "pattern": r"\S"}, evidence={"anyOf": CITATION_TYPES})
 BUILD_CLAIMS = {**CLAIMS, "items": {"anyOf": [*CLAIMS["items"]["anyOf"], BLOCKER]}}
 BLOCK_INSTRUCTIONS = (
@@ -66,8 +67,8 @@ async def repair_step(runtime, blocker):
         raise PlanBlocked(f"Planning lead did not supply a changed, single-line instruction for step {number}.")
     lines[number - 1] = replacement
     revised = "\n".join(lines)
-    if len(revised) > 3200:
-        raise PlanBlocked("Corrected plan exceeds the 3200-character plan limit.")
+    if len(revised) > PLAN_MAX_CHARS:
+        raise PlanBlocked(f"Corrected plan has {len(revised)} characters. The limit is {PLAN_MAX_CHARS}.")
     check_blocker(runtime, blocker)
     change = {"line": number, "before": original, "after": replacement, **blocker}
     write_text(runtime.loop_folder / "plan.md", revised)

@@ -16,7 +16,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `agents message ID --to NAME --text TEXT` | Queue operator feedback for a managed agent. |
 | `agents messages ID [--to NAME]` | Read addressed operator and peer messages in a managed run. |
 | `agents events ID [--follow]` | Inspect the actual event stream. |
-| `dashboard [--port 8765] [--no-browser]` | Open the local browser dashboard through the single-use link it prints. Use Teams to draft agents from a prompt, save project-local definitions, and launch a workflow. |
+| `dashboard [--port 8765] [--no-browser]` | On Windows, Glass chooses a free port if 8765 is unavailable. The single-use link opens a brief sign-in page that forwards to the dashboard. Use Teams to draft agents from a prompt, save project-local definitions, and launch a workflow. |
 | `dashboard --demo` | Preview isolated synthetic CLI activity without connecting a model. |
 | `init [path]` | Create minimal helpers and a fresh repository map; preserve existing guidance/config. |
 | `inspect [--json]` | Read-only inventory, helper recommendations and inferred commands. |
@@ -89,7 +89,7 @@ Edit `.agentctl/config.toml` in the project. Unknown keys are rejected to expose
 
 | Key | Default | Meaning |
 |---|---|---|
-| `context_budget` | 6000 | Estimated supplied prompt + observed guidance for hosted runs. Managed Codex and OpenCode peers add the estimated size of their required inline contract to this allowance. |
+| `context_budget` | 6000 | Estimated supplied prompt + observed guidance for hosted runs. Managed hosted Codex and OpenCode peers add the estimated size of their required inline contract to this allowance. The experimental `codex-local` peer keeps its role in a separate file to fit `local_context_budget`. |
 | `local_context_budget` | 2500 | Estimated starting packet allowance for local routes. |
 | `max_file_bytes` | 98304 | Maximum source file size to read. |
 | `max_files` | 5000 | Maximum eligible text files in an inventory. |
@@ -160,7 +160,7 @@ agentctl agents run "Fix CSV quoting" \
 
 Answers apply to this run and stay available to the planning lead, builder, and reviewer through revisions. If a material decision remains open, the planner can return a clarification question. Update the brief and launch again.
 
-The planner uses Claude SDK Plan mode or a Codex app-server with native Plan collaboration support. Glass requests a read-only planning invocation with no Glass write, delegation, or project-command tools. Planning consumes one agent call from the same run budget. A failed planning call, an empty plan, or a plan over 3,200 characters stops the build. The accepted plan text is stored in the run's `loop/plan.md` and supplied to the build lead and reviewer on every iteration. Configured checks still run against the workspace.
+The planner uses Claude SDK Plan mode or a Codex app-server with native Plan collaboration support. Glass requests a read-only planning invocation with no Glass write, delegation, or project-command tools. Planning consumes one agent call from the same run budget. If Codex completes a turn without a native Plan item, Glass requests it once more in the same read-only thread. Each `agentctl.plan.turn` event records status, completed item types and whether a retry is needed. Failed or interrupted turns stop immediately. A failed planning call, an empty plan, or a plan over 12,000 characters stops the build. The same length limit applies after step corrections. The accepted plan text is stored in the run's `loop/plan.md` and supplied to the build lead and reviewer on every iteration. Configured checks still run against the workspace.
 
 Glass assignments begin with `INPUT:` and `OUTPUT:`. A peer brief can specify its own deliverable, for example:
 

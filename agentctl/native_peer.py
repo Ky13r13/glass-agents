@@ -16,7 +16,7 @@ import time
 from .adapters import event_summary
 from .agent_config import validate_value
 from .agent_runtime import BudgetReached, clean, object_schema, read_mail, steps
-from .common import Store, UserError, digest, read_text, tokens, write_json
+from .common import Store, UserError, digest, new_id, read_text, tokens, write_json, write_text
 from .project import redact
 from .delegation import InvalidPeerTask
 from .processes import run_process_thread
@@ -69,6 +69,11 @@ async def run_turn(runtime, actor, goal, contract, schema, turn, call_id, mcp_br
                     "If Glass navigation files are unavailable, use the supplied context and inspect project files.\n"
                     + contract)
         budget = runtime.cfg["context_budget"] + tokens(redact(contract))
+    elif backend == "codex-local":
+        # Keep the local model's bounded prompt independent of the role size.
+        path = runtime.loop_folder / ("peer-task-" + new_id() + ".md")
+        write_text(path, contract)
+        contract = f"Read the full role and response contract in {path}. Follow it and return the required JSON."
     permission = "workspace-write" if agent["write_scope"] else "read-only"
     record = prepare_run(runtime.root, runtime.cfg, goal, backend, permission,
                          model=agent.get("model"), write_scope=agent["write_scope"], budget=budget,
