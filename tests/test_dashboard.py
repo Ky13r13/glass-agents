@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from agentctl.adapters import connection_info, event_summary, process_connections, public_url
 from agentctl.agent_config import starter_config, validate_config
@@ -276,6 +277,22 @@ class DashboardWorkspace(BaseWorkspace):
         rec = Store(self.root).get(first["run_id"])
         self.assertEqual(rec["status"], "failed")
 
+    def test_unsuccessful_managed_outcomes_block_dependents_before_preparation(self):
+        manager = self.manager()
+        with patch("agentctl.dashboard.prepare_run") as prepare:
+            for outcome in ("rejected", "checks_failed", "limit_reached"):
+                with self.subTest(outcome=outcome):
+                    Store(self.root).save({"id": outcome, "created": "2026-01-01", "backend": "claude-sdk",
+                                           "status": "completed", "loop_outcome": outcome})
+                    with manager.guard:
+                        manager.jobs.append({"id": outcome, "name": "Build", "run_id": outcome,
+                                             "status": "completed", "depends_on": []})
+                        job = manager.enqueue({"goal": "Publish report", "depends_on": [outcome]})
+                    result = self.wait_job(manager, job["id"])
+                    self.assertEqual(result["status"], "blocked")
+                    self.assertIn(outcome, result["error"])
+            prepare.assert_not_called()
+
     def test_cancellation_stops_process_and_followup_carries_previous_result(self):
         manager = self.manager()
         job = manager.enqueue({"goal":"SIM_SLEEP"})
@@ -479,15 +496,20 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         proc = subprocess.Popen([sys.executable,str(executable),"-C",str(self.root),"dashboard","--no-browser","--port","0"],
                                 cwd=self.base,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
-            line=proc.stdout.readline().strip()
-            self.assertIn("dashboard: http://127.0.0.1:",line)
-            port=int(line.rsplit(":",1)[1])
-            link=proc.stdout.readline().strip()
-            self.assertIn("Open (single-use link): http://127.0.0.1:",link)
-            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=3)
+            self.assertRegex(proc.stdout.readline().strip(), r"^agentctl \S+ dashboard$")
+            link = proc.stdout.readline().strip()
+            prefix = "Open (single-use link): "
+            self.assertTrue(link.startswith(prefix))
+            url = urlsplit(link.removeprefix(prefix))
+            self.assertEqual((url.scheme, url.hostname, url.path), ("http", "127.0.0.1", "/"))
+            self.assertGreater(url.port, 0)
+            self.assertTrue(url.query.startswith("token="))
+            conn = http.client.HTTPConnection(url.hostname, url.port, timeout=3)
             conn.request("GET","/");response=conn.getresponse();response.read()
             self.assertEqual(response.status,401)
-            conn.request("GET",link.split(str(port),1)[1]);response=conn.getresponse();response.read()
+            conn.request("GET", url.path + "?" + url.query)
+            response = conn.getresponse()
+            response.read()
             self.assertEqual(response.status,303)
             cookie=response.getheader("Set-Cookie").split(";",1)[0]
             conn.request("GET","/",headers={"Cookie":cookie});response=conn.getresponse()
