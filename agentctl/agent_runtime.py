@@ -18,7 +18,8 @@ from .project import allowed, changed_since, in_scope, redact, scanned_paths, sn
 from .task_contract import PLAN_RESULT, WORK_RESULT, contract
 from .requirements import format_requirements, validate_requirements
 from .evidence import CLAIMS, CLAIM_INSTRUCTIONS, iteration_evidence, report_lines, resolve_claims
-from .plan_repair import BLOCK_INSTRUCTIONS, BUILD_CLAIMS, REPAIR_OUTPUT, PlanBlocked, build, request_plan
+from .plan_repair import (BLOCK_INSTRUCTIONS, BUILD_CLAIMS, REPAIR_OUTPUT, PlanBlocked, blocker_evidence,
+                          build, queue_blocker, request_plan)
 from .review_policy import MAINTAINABILITY_REVIEW
 from .run_access import read_operator_scope, validate_agent_access
 from .skills import CATALOG, ECC, read_skill, read_skill_page
@@ -555,16 +556,8 @@ class AgentRuntime:
                     response.setdefault("blocked", claim["blocked"])
                     blocker = clean({"step": int(claim["step"]), "assumption": claim["blocked"].strip(),
                                      "evidence": receipts, "reported_by": actor, "partial_work": response["summary"][:800]})
-                    if "active_blocker" not in self.state:
-                        self.state["active_blocker"] = blocker
-                    else:
-                        # A lead may repeat a delegated peer's blocker.
-                        pending = [self.state["active_blocker"], *self.state.get("pending_blockers", [])]
-                        if any(all(item[key] == blocker[key] for key in ("step", "assumption", "evidence"))
-                               for item in pending):
-                            continue
-                        self.state.setdefault("pending_blockers", []).append(blocker)
-                    self.emit("worker.blocked", actor, **blocker)
+                    if queue_blocker(self.state, blocker):
+                        self.emit("worker.blocked", actor, **blocker)
             info.update(status="completed", finished=now(), response=response)
             self.emit("agent.completed", actor, call_id=call_id, response=response)
             write_json(self.loop_folder / ("agent-" + call_id + ".json"), clean(info))
@@ -717,7 +710,7 @@ class AgentRuntime:
             last = self.state["history"][-1]
             evidence = iteration_evidence(self, last["worker"], last["required_checks"], snapshot(self.root, self.cfg))
         if self.state.get("active_blocker"):
-            evidence = iteration_evidence(self, self.state["active_blocker"], [], snapshot(self.root, self.cfg))
+            evidence = blocker_evidence(self, self.state["active_blocker"])
         self.state.update(status=outcome, finished=now(), error=error, evidence=evidence)
         self.save()
         self.emit("loop.finished", outcome=outcome, iteration=self.state["iteration"], error=error, evidence=evidence,
