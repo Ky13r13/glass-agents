@@ -52,6 +52,9 @@ def parser():
     status = sub.add_parser("status", help="List runs, or inspect a specific run and its evidence.")
     status.add_argument("id", nargs="?")
     status.add_argument("--json", action="store_true")
+    readiness = sub.add_parser("readiness", help="Check whether a planned feedback run is ready for human review.")
+    readiness.add_argument("id", help="Run ID from agentctl status.")
+    readiness.add_argument("--json", action="store_true", help="Print the review evidence and blockers as JSON.")
     cp = sub.add_parser("checkpoint", help="Save source state and your notes for a future session.")
     cp.add_argument("--run", dest="run_id")
     cp.add_argument("--note", default="")
@@ -208,6 +211,15 @@ def dispatch(args):
     if not (cmd in {"start", "context"} and args.backend == "claude-sdk"):
         require_init(root)
     store = Store(root)
+    if cmd == "readiness":
+        from .readiness import assess, format_report
+        record = store.get(args.id)
+        result = assess(record, snapshot(root, cfg))
+        if args.json:
+            print_json(result)
+        else:
+            print(safe_terminal(format_report(result)))
+        return 0 if result["ready"] else 1
     if cmd == "status":
         if args.id:
             rec = store.get(args.id)
@@ -234,7 +246,8 @@ def dispatch(args):
             if cmd == "resume":
                 handoff_path = state_dir(root) / "handoff.json"
                 saved = json.loads(read_text(handoff_path)) if handoff_path.exists() else {}
-                previous = store.get(args.run_id or saved.get("run_id"))
+                prior_id = args.run_id or saved.get("run_id")
+                previous = store.get(prior_id) if prior_id else store.latest_task()
                 parent = previous["id"]
                 objective = previous.get("objective", previous["goal"])
                 goal = f"Original task: {objective}\nNext instruction: {args.followup}"
@@ -261,7 +274,7 @@ def dispatch(args):
                 rec = prepare_feedback(root, cfg, goal, workflow, agent_config, args.include,
                                        carry=carry, extra=extra, parent=parent, model=model, budget=args.budget,
                                        allow_swarm=bool(args.agent_workflow), requirements=requirements.from_cli(args),
-                                       interactive_requirements=True)
+                                       interactive_requirements=True, resume_from=previous if cmd == "resume" else None)
             else:
                 if requirements.from_cli(args):
                     raise UserError("Requirements flags apply to workflows with a planning lead.")
@@ -278,11 +291,11 @@ def dispatch(args):
             print_run(rec)
             return 0 if run_succeeded(rec, interactive_ok=True) else 1
         if cmd == "run":
-            rec = execute_run(root, cfg, store.get(args.id))
+            rec = execute_run(root, cfg, store.get(args.id) if args.id else store.latest_task())
             print_run(rec)
             return 0 if run_succeeded(rec) else 1
         if cmd == "checkpoint":
-            print(checkpoint(root, cfg, store.get(args.run_id), args.note, args.next_action))
+            print(checkpoint(root, cfg, store.get(args.run_id) if args.run_id else None, args.note, args.next_action))
             return 0
         if cmd == "verify":
             argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv

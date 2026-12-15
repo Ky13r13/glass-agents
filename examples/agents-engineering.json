@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "agents": {
+    "planner": {
+      "backend": "codex",
+      "instructions": "Read the operator's brief and inspect the current code. Plan the smallest change and the regression test that demonstrates the acceptance condition. Ask for clarification if the expected behavior is ambiguous.",
+      "write_scope": []
+    },
+    "builder": {
+      "backend": "codex",
+      "instructions": "Implement the scoped fix and add a focused regression test. Preserve unrelated changes. Cite the implementation and test locations, and report remaining uncertainty. Leave commits, publishing and deployment to the operator.",
+      "write_scope": ["src/**", "tests/**"]
+    },
+    "reviewer": {
+      "backend": "codex",
+      "instructions": "Compare the actual changes with the brief. Check test discovery and whether the regression would fail on the old behavior. Request revision for missing coverage, unrelated edits or unsupported claims.",
+      "write_scope": []
+    }
+  },
+  "tools": {
+    "tests": {
+      "description": "Run the project's pytest suite.",
+      "argv": ["python", "-m", "pytest", "-q", "tests"],
+      "timeout_seconds": 300
+    }
+  },
+  "workflows": {
+    "default": {
+      "type": "feedback",
+      "planner": "planner",
+      "worker": "builder",
+      "reviewer": "reviewer",
+      "required_checks": ["tests"],
+      "max_iterations": 3,
+      "max_agent_calls": 10,
+      "max_tool_calls": 20,
+      "max_turns_per_agent": 8,
+      "timeout_seconds": 1800
+    }
+  }
+}

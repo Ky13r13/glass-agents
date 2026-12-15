@@ -476,13 +476,29 @@ def workflow_members(config, name):
 
 def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=(), demo=False, carry="", extra="", parent=None, model=None, budget=None,
                      ask=None, replicas=None, rounds=None, template=None, expected_agent_digest=None, allow_swarm=True,
-                     requirements=None, interactive_requirements=False):
+                     requirements=None, interactive_requirements=False, resume_from=None):
     from .runner import prepare_run
     if template is not None:
         # A built-in template is Glass-owned and defines no project commands, so it needs no approval.
         config, source = template, None
     else:
+        same_workflow = (resume_from and resume_from.get("agent_workflow") == workflow
+                         and resume_from.get("agents_config_source")
+                         and config_path(root, path).resolve() == Path(resume_from["agents_config_source"]).resolve())
+        if same_workflow:
+            expected_agent_digest = resume_from["agents_config_sha256"]
         config, source = load_agents(root, path, expected_digest=expected_agent_digest)
+        if same_workflow:
+            requirements = {**resume_from.get("requirements", {}), **(requirements or {})}
+            frozen = Path(resume_from["folder"]) / "agents-config.json"
+            if source.resolve() == frozen.resolve():
+                # A built-in template has no project definition. Give its continuation
+                # its own source so pruning the parent won't break the new run.
+                source = expected_agent_digest = None
+            elif workflow == "agentctl-ask":
+                # The project defines the original agent, not the per-task scope,
+                # check list and delegation settings selected with agents ask.
+                config, _ = load_agents(root, frozen, expected_digest=resume_from["frozen_agents_sha256"])
     if template is None and not demo:
         # Project tools and MCP servers run only after the operator approved this exact set.
         from .trust import require_trust
@@ -536,5 +552,7 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
     from .common import Store
     if requirements:
         record["requirements"] = requirements
+    if spec["type"] == "feedback":
+        record["review_policy"] = {"reviewer": spec["reviewer"], "required_checks": list(spec["required_checks"])}
     Store(root).save(record)
     return record

@@ -148,6 +148,7 @@ def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", 
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
     manifest = build_packet(root, cfg, goal, folder, backend, includes, carry, extra, budget, permission, managed_contract)
     record = {"id": run_id, "created": now(), "goal": goal, "objective": goal, "backend": backend, "permission": permission,
+              "run_kind": "peer" if managed_contract is not None else "task",
               "model": model, "status": "prepared", "parent": parent, "folder": str(folder),
               "root": str(root), "includes": list(includes), "budget": budget,
               "write_scope": write_scope or ["**"], "manifest": manifest,
@@ -240,8 +241,16 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
                     "fingerprint": event.get("fingerprint"),
                     "source_changed_during_check": event.get("source_changed_during_check", True),
                     "log": str(Path(event.get("folder", str(folder))) / "events.jsonl"),
-                    "origin": "managed_workflow", "call_id": event.get("call_id"),
+                    "origin": "managed_workflow", "call_id": event.get("call_id"), "tool": event.get("tool"),
                 })
+            elif kind == "agentctl.review.decision":
+                # Bind the decision to this attempt's controller receipts. Earlier
+                # iterations can have different results for the same command.
+                record["final_review"] = {
+                    "reviewer": actor, "iteration": event.get("iteration"),
+                    "decision": event.get("review", {}).get("decision"), "accepted": event.get("accepted"),
+                    "checks_pass": event.get("checks_pass"), "check_ids": event.get("required_checks", []),
+                }
             elif kind in {"agentctl.agent.started", "agentctl.agent.completed", "agentctl.agent.failed"}:
                 ident = event.get("call_id")
                 if isinstance(ident, str):
@@ -449,7 +458,7 @@ def verification_state(record, current):
 
 
 def checkpoint(root, cfg, record=None, note="", next_action=""):
-    record = record or Store(root).get()
+    record = record or Store(root).latest_task()
     current = snapshot(root, cfg)
     baseline = record.get("after", record["before"])
     changes = changed_since(baseline, current)
@@ -521,6 +530,8 @@ def print_run(record):
     print(packet_summary(record["manifest"]))
     print(f"Run {record['id']}: {record['status']} ({record['backend']})")
     print(f"Artifacts: {record['folder']}")
+    if record.get("workflow_type") == "feedback" and record.get("requirements") and record["status"] == "completed":
+        print(f"Check readiness for human review: agentctl readiness {record['id']}")
     if record.get("error"):
         print(safe_terminal(record["error"]))
     if isinstance(record.get("provider_error"), str) and record["provider_error"].startswith("Planner needs clarification."):
