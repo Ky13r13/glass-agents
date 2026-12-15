@@ -35,6 +35,40 @@ Path(sys.argv[1]).write_text(json.dumps(result), encoding="utf-8")
 
 
 class PortableRuntime(unittest.TestCase):
+    def test_codex_planner_receives_inline_request(self):
+        import asyncio
+        from unittest.mock import Mock
+        from agentctl.codex_plan import codex_plan
+
+        runtime = Mock(root=self.root, loop_folder=self.root / ".agentctl",
+                       cfg={"codex_bin": "codex"}, stop=threading.Event(), state={"usage": {}})
+        runtime.loop_folder.mkdir()
+        runtime.agent_spec.return_value = {}
+        prompt = "INPUT: Review β5\nOUTPUT: Provide numbered steps.\n" + "x" * 30000
+        server = """
+import json, sys
+def receive():
+    return json.loads(input())
+def send(**fields):
+    print(json.dumps(fields), flush=True)
+receive()
+send(id=1, result={})
+receive()
+assert receive()['params']['sandbox'] == 'read-only'
+send(id=2, result=dict(thread=dict(id='t'), sandbox=dict(type='readOnly'), model='fixture'))
+text = receive()['params']['input'][0]['text']
+assert '.agentctl' not in text and 'plan-request-' not in text
+assert 'INPUT: Review β5' in text and 'OUTPUT: Provide numbered steps.' in text
+assert 'x' * 30000 in text
+send(id=3, result=dict(turn=dict(id='turn')))
+send(method='item/completed', params=dict(threadId='t', turnId='turn', item=dict(type='plan', text='Review')))
+send(method='turn/completed', params=dict(threadId='t', turn=dict(id='turn', status='completed')))
+"""
+        with patch("agentctl.codex_plan.provider_argv", return_value=[sys.executable, "-c", server]):
+            result = asyncio.run(codex_plan(runtime, "lead", prompt, "fixture"))
+        self.assertEqual(result, {"plan": "Review"})
+        self.assertEqual((runtime.loop_folder / "plan-request-fixture.md").read_text(encoding="utf-8"), prompt)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

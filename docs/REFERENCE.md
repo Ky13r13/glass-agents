@@ -160,7 +160,7 @@ agentctl agents run "Fix CSV quoting" \
 
 Answers apply to this run and stay available to the planning lead, builder, and reviewer through revisions. If a material decision remains open, the planner can return a clarification question. Update the brief and launch again.
 
-The planner uses Claude SDK Plan mode or a Codex app-server with native Plan collaboration support. Glass requests a read-only planning invocation with no Glass write, delegation, or project-command tools. Planning consumes one agent call from the same run budget. A failed planning call, an empty plan, or a plan over 3,200 characters stops the build. The accepted plan text is stored in the run's `loop/plan.md` and supplied to the build lead and reviewer on every iteration. Configured checks still run against the workspace.
+The planner uses Claude SDK Plan mode or a Codex app-server with native Plan collaboration support. Glass requests a read-only planning invocation with no Glass write, delegation, or project-command tools. Planning consumes one agent call from the same run budget. If Codex completes a turn without a native Plan item, Glass requests it once more in the same read-only thread. Each `agentctl.plan.turn` event records status, completed item types and whether a retry is needed. Failed or interrupted turns stop immediately. A failed planning call, an empty plan, or a plan over 12,000 characters stops the build. The same length limit applies after step corrections. The accepted plan text is stored in the run's `loop/plan.md` and supplied to the build lead and reviewer on every iteration. Configured checks still run against the workspace.
 
 Glass assignments begin with `INPUT:` and `OUTPUT:`. A peer brief can specify its own deliverable, for example:
 

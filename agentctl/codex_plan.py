@@ -1,4 +1,4 @@
-"""Request one native Codex Plan turn through the installed app-server."""
+"""Request a native Codex plan through the installed app-server."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -38,8 +38,8 @@ def messages(proc, check):
 
 
 async def codex_plan(runtime, actor, prompt, call_id):
-    packet = runtime.loop_folder / f"plan-request-{call_id}.md"
-    write_text(packet, prompt)
+    # Keep the audit copy private to Glass. The planner receives the request inline.
+    write_text(runtime.loop_folder / f"plan-request-{call_id}.md", prompt)
     argv = [*provider_argv(runtime.cfg, "codex"), "app-server", "-c", "features.multi_agent=false",
             "-c", codex_search_mode(runtime.cfg, "codex")]
     model = runtime.agent_spec(actor).get("model")
@@ -57,6 +57,11 @@ async def codex_plan(runtime, actor, prompt, call_id):
                 proc.stdin.flush()
 
             plan = thread = turn = None
+            request_id = 3
+            item_types = set()
+            instruction = ("Return the plan as a native Plan item inside <proposed_plan> tags. "
+                           "Follow the packet's output contract inside the tags. "
+                           "If clarification is required, send CLARIFY: and the question instead.")
             try:
                 send({"id": 1, "method": "initialize", "params": {
                     "clientInfo": {"name": "glass", "version": "1"},
@@ -76,14 +81,19 @@ async def codex_plan(runtime, actor, prompt, call_id):
                                 raise UserError("Codex did not grant a read-only planning sandbox.")
                             thread = result["thread"]["id"]
                             runtime.report_model(actor, call_id, result["model"])
-                            send({"id": 3, "method": "turn/start", "params": {
+                            turn_params = {
                                 "threadId": thread, "collaborationMode": {"mode": "plan", "settings": {
                                     "model": result["model"], "reasoning_effort": result.get("reasoningEffort")}},
-                                "input": [{"type": "text", "text": f"INPUT: Read {packet}\nOUTPUT: Follow the planning request’s output contract exactly."}]}})
-                        elif msg.get("id") == 3:
+                                "input": [{"type": "text", "text": (
+                                    "INPUT: The complete planning request is included below. "
+                                    "No separate request file is needed.\n\n"
+                                    f"{prompt}\n\nOUTPUT: {instruction}")}]}
+                            send({"id": request_id, "method": "turn/start", "params": turn_params})
+                        elif msg.get("id") == request_id:
                             turn = msg["result"]["turn"]["id"]
                         elif thread and params.get("threadId") == thread:
-                            if method == "item/completed" and params.get("turnId") == turn:
+                            if turn and method == "item/completed" and params.get("turnId") == turn:
+                                item_types.add(params["item"]["type"])
                                 if params["item"]["type"] == "plan":
                                     plan = params["item"]["text"]
                                 elif (params["item"]["type"] == "agentMessage"
@@ -93,10 +103,29 @@ async def codex_plan(runtime, actor, prompt, call_id):
                                 counts = params["tokenUsage"]["total"]
                                 # Totals are cumulative within this fresh planning thread.
                                 last_usage.update({k: counts[v] for k, v in usage_fields.items()})
-                            elif method == "turn/completed" and params["turn"]["id"] == turn:
-                                if params["turn"]["status"] != "completed" or plan is None:
-                                    raise UserError("Codex ended without a completed native Plan item.")
-                                return {"plan": plan}
+                            elif turn and method == "turn/completed" and params["turn"]["id"] == turn:
+                                status = params["turn"]["status"]
+                                retry = status == "completed" and plan is None and request_id == 3
+                                runtime.emit("plan.turn", actor, call_id=call_id, turn_id=turn,
+                                             status=status, item_types=sorted(item_types), retry=retry)
+                                observed = ", ".join(sorted(item_types)) or "none"
+                                if status != "completed":
+                                    error = params["turn"].get("error")
+                                    detail = error.get("message") if isinstance(error, dict) else error
+                                    raise UserError(f"Codex planning turn {status}: {detail or 'no error details'} "
+                                                    f"(completed items: {observed}).")
+                                if plan is not None:
+                                    return {"plan": plan}
+                                if not retry:
+                                    raise UserError("Codex completed two turns without a native Plan item. "
+                                                    f"Last completed items: {observed}.")
+                                check()
+                                request_id += 1
+                                turn = None
+                                item_types.clear()
+                                turn_params["input"] = [{"type": "text", "text":
+                                    "No native Plan item was received. Use the same request. " + instruction}]
+                                send({"id": request_id, "method": "turn/start", "params": turn_params})
             finally:
                 terminate(1)
 

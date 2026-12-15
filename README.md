@@ -42,6 +42,8 @@ Use **Draft model** for the planner, or set **Model** on each agent or in **New 
 
 ### Native Windows
 
+During read-only build planning, Glass retries once if Codex completes a turn without a native Plan item. Build plans and revisions can contain up to 12,000 characters. Check `loop/events.jsonl` for the turn status and completed item types.
+
 Follow the [one-page Windows setup guide](docs/WINDOWS_SETUP.md) to try the demo or start a project with Claude or Codex. The communication map works on Windows, while process socket sampling uses Linux's `/proc`.
 
 Each task has live reported activity, configured provider/MCP metadata, sampled TCP connections while its process is active, output artifacts and verification evidence. Send a follow-up after a task finishes or stop it before redirecting the work. Follow-ups are fresh runs with the previous result as context. The dashboard manages the CLI processes it starts; existing interactive terminal sessions stay in their original terminals.
