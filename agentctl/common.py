@@ -165,7 +165,7 @@ def state_dir(root):
     result = root / ".agentctl"
     if is_link(result):
         raise UserError(".agentctl must be a real directory, not a symlink.")
-    for name in ("runs", "plans", "teams", "benchmarks", "state.sqlite3", "HANDOFF.md", "handoff.json", "config.toml", "operation.lock",
+    for name in ("runs", "plans", "teams", "benchmarks", "proposals", "state.sqlite3", "HANDOFF.md", "handoff.json", "config.toml", "operation.lock",
                  "feedback.lock", "dashboard.lock", "dashboard-jobs.json", "dashboard-settings.json"):
         if is_link(result / name):
             raise UserError(f"agentctl state must not contain symlinked storage: {name}")

@@ -121,12 +121,13 @@ def allowed(root, rel, patterns, links=None):
     return not any(fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(p.name, pat) for pat in patterns)
 
 
-def git_state(root):
+def git_state(root, *, include_status=True):
     result = run_command(["git", "rev-parse", "HEAD"], root)
     if not result or result.returncode:
         return {"commit": None, "branch": None, "status": "No Git commit found."}
     branch = run_command(["git", "branch", "--show-current"], root)
-    status = run_command(["git", "status", "--short", "--untracked-files=normal"], root)
+    # Status can invoke Git clean filters. Isolated proposals need only HEAD and branch.
+    status = run_command(["git", "status", "--short", "--untracked-files=normal"], root) if include_status else None
     return {"commit": result.stdout.decode().strip(),
             "branch": branch.stdout.decode().strip() if branch else None,
             "status": status.stdout.decode(errors="replace").strip() if status else "unknown"}
@@ -724,12 +725,12 @@ def observed_files(root, candidates, tracked, text_hashes):
     return found, omitted
 
 
-def snapshot(root, cfg):
+def snapshot(root, cfg, *, include_status=True):
     candidates, tracked = candidate_paths(root, cfg)
     files, omitted, _ = scan_files(root, cfg, candidates, keep_text=False)
     hashes = {x["path"]: x["sha256"] for x in files}
     observed, observed_omitted = observed_files(root, candidates, tracked, hashes)
-    result = {"git": git_state(root), "files": hashes, "fingerprint": digest(json.dumps(hashes, sort_keys=True)),
+    result = {"git": git_state(root, include_status=include_status), "files": hashes, "fingerprint": digest(json.dumps(hashes, sort_keys=True)),
               "omitted": dict(omitted), "observed": observed, "protected": protected_files(root)}
     if observed_omitted:
         result["observed_omitted"] = observed_omitted

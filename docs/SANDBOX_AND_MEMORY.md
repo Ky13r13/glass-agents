@@ -42,9 +42,23 @@ For an interrupted operation, use `agentctl recover RUN_ID`. Glass can reuse a c
 
 The [Docker suite](../tests/test_sandbox_docker.py) checks host-only markers, disposable writes, network isolation, resource controls, cancellation, timeout and abandoned workspace expiry. The [offline suite](../tests/test_sandbox.py) checks input selection, stale evidence, missing Docker, revoked trust and cleanup errors. The local engine, client, image and host controller remain trusted. Use a separate machine or VM where that trust is unsuitable.
 
-## Next milestone, isolated writers
+## Isolated writers
 
-Give the worker a disposable copy of an approved baseline. Return a patch to the host, validate paths, scope and base independently, then recheck the combined change in a fresh workspace. Keep integration exclusive and require an explicit apply decision. A changed base, an out-of-scope file or a rejected patch must leave the operator's checkout untouched.
+Use [`agentctl agents propose`](REFERENCE.md#propose-an-isolated-edit) for a bounded change to existing source files. The proposal path takes the worker's instructions and write scope from a single or feedback workflow. It does not run the workflow's provider, planner, reviewer, peers, MCP servers or agent tools. Ordinary `agents run` jobs keep their existing behavior.
+
+| Stage | Execution boundary | Evidence |
+| --- | --- | --- |
+| Preview | Host reads configuration, instructions and scanned source. No model or Docker process. | Model destination, first check's file list, proposed write scope and verification targets. |
+| Suggest | The host sends a single request to the configured loopback Ollama service. No model tools are available. | Ordered literal edits and provider-reported usage. |
+| Write | A fixed interpreter applies those edits in the first check's approved image. Only existing files explicitly named by the operator and covered by the worker scope are writable through this protocol. | Changed text from a disposable container. |
+| Validate | Glass separately reconstructs the changes, compares complete file contents, generates the patch and checks it with Git. Each approved check gets a fresh container with the candidate versions of the files in its own manifest. | Patch, input hashes, exit results and requested check criteria. |
+| Apply | An explicit approval digest selects a saved proposal. Glass verifies the baseline, patch, command approvals and receipts, then repeats verification in fresh containers. Only a successful recheck allows Git to update the working tree. | Application record and fresh receipts. The index is left alone. |
+
+The first check's manifest determines which source files the model sees. Include relevant code and focused tests. Glass also supplies the goal, worker instructions, applicable project guidance and requested criteria. A local endpoint alone cannot establish where a server runs inference. Use a trusted server, an installed model and [Ollama local-only mode](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) for private work.
+
+Proposals live under `.agentctl/proposals/ID/`. The patch and artifacts can contain private source. Protect them like the checkout. They are separate from the run history and its automatic retention policy. The approval digest binds the saved proposal to its patch and original check receipts. It cannot establish who reviewed it or protect a compromised host. Check the actual diff and test coverage before approving.
+
+The [end-to-end suite](../tests/test_proposals.py) uses a scripted model response. The Linux Docker step also runs the writer and verifier against real containers. A successful check covers only what its command exercises. A proposed patch has no workflow reviewer acceptance, publishing permission or merge authority.
 
 ## Measure whether it helps
 

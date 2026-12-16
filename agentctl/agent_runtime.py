@@ -354,12 +354,14 @@ class AgentRuntime:
         finally:
             self.save()
 
-    async def project_tool(self, actor, name, args, reserved=False, *, on_receipt=None):
+    async def project_tool(self, actor, name, args, reserved=False, *, on_receipt=None, candidate=None):
         if not reserved:
             self.reserve_tool()
         if name not in self.config["tools"] or (actor != "controller" and name not in self.agent_spec(actor)["project_tools"]):
             raise UserError("Project command is not assigned to this agent.")
         spec = self.config["tools"][name]
+        if candidate is not None and (actor != "controller" or "sandbox" not in spec or self.journal):
+            raise UserError("Candidate checks require a separate disposable controller workspace.")
         isolation = None
         if "sandbox" in spec:
             from .agent_config import validate_sandbox
@@ -397,7 +399,7 @@ class AgentRuntime:
             cwd = self.root / spec["cwd"]
             if not cwd.resolve().is_relative_to(self.root) or any(is_link(p) for p in [cwd, *list(cwd.parents)[:len(Path(spec["cwd"]).parts)]]):
                 raise UserError("Project tool cwd escapes the project or uses a symlink.")
-            before = snapshot(self.root, self.cfg)
+            before = snapshot(self.root, self.cfg, include_status=candidate is None)
             target = {"sandbox": isolation} if isolation is not None else {}
             self.emit("project_tool.started", actor, call_id=ident, tool=name, argv=argv,
                       cwd="/workspace" if isolation else str(cwd), **target)
@@ -409,7 +411,7 @@ class AgentRuntime:
                 if isolation is not None:
                     from .sandbox import run_check
                     return run_check(self.root, self.folder.name, spec, before, folder, timeout, stop,
-                                     started, isolation, self.inspected_images)
+                                     started, isolation, self.inspected_images, overrides=candidate)
                 return stream_process(argv, cwd, folder / "input.json", folder, timeout, lambda line: None, stop,
                                       on_start=started)
             rc, passes = None, None
@@ -422,20 +424,22 @@ class AgentRuntime:
                         raise UserError("JSON tool result exceeds 256 KiB; write large data to artifacts instead.")
                     if "output_schema" in spec:
                         validate_value(result, spec["output_schema"])
-                if actor == "controller" and (self.requirements or {}).get("criteria"):
+                if actor == "controller" and (candidate is not None or (self.requirements or {}).get("criteria")):
                     from .test_counts import passed_tests
                     passes = passed_tests(argv, result if spec["format"] == "json" else raw, read_text(folder / "stderr.log"))
                 status, error = ("passed" if rc == 0 else "failed"), None
             except Exception as exc:
                 result, status, error = None, "failed", str(exc)
             finally:
-                after = snapshot(self.root, self.cfg)
+                after = snapshot(self.root, self.cfg, include_status=candidate is None)
                 self.audit(actor, before, after)
             evidence = {"call_id": ident, "tool": name, "actor": actor, "status": status,
                         "argv": clean(argv), "exit_code": rc, "result": clean(result), "error": error,
                         "fingerprint": after["fingerprint"], "source_changed_during_check": before["fingerprint"] != after["fingerprint"],
                         "folder": str(folder), **target}
             if actor == "controller" and (self.journal or isolation or (self.requirements or {}).get("criteria")):
+                if candidate is not None:
+                    evidence["candidate_sha256"] = fingerprint(candidate)
                 evidence["source_stamp"] = source_stamp(after)
                 evidence["source_changed_during_check"] = evidence["source_stamp"] != source_stamp(before)
                 evidence["tool_sha256"] = fingerprint(spec)

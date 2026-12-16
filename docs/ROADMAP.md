@@ -52,7 +52,9 @@ Represent steps with stable IDs, prerequisites, a responsible role, read and wri
 
 Structured workflows already stop after two reviews with the same evidence gaps and check outcomes on unchanged source. [Retry tests](../tests/test_revision_evidence.py) cover changed inputs and compact failure summaries. Extend this to individual plan steps.
 
-**Disposable checks implemented.** An approved controller check can run in a fresh [local Docker sandbox](SANDBOX_AND_MEMORY.md). [Offline tests](../tests/test_sandbox.py) cover approval, staging, receipt validation and recovery. [Linux Docker tests](../tests/test_sandbox_docker.py) exercise real isolation, timeout, cancellation and expiry. The next sandbox milestone is a writer that returns a scoped patch for separate review and integration.
+**Disposable checks implemented.** An approved controller check can run in a fresh [local Docker sandbox](SANDBOX_AND_MEMORY.md). [Offline tests](../tests/test_sandbox.py) cover approval, staging, receipt validation and recovery. [Linux Docker tests](../tests/test_sandbox_docker.py) exercise real isolation, timeout, cancellation and expiry.
+
+**Isolated proposals implemented for existing files.** The [proposal workflow](SANDBOX_AND_MEMORY.md#isolated-writers) gives a local model one tool-free request and a Docker writer a bounded list of literal edits. Glass constructs and checks the patch independently. [Proposal tests](../tests/test_proposals.py) cover unchanged working files until approval, stale inputs, revoked permissions and failed rechecks. Integrate this path with executable plan steps before coordinating multiple writers.
 
 **Exit test.** Reject a cycle or a scope expansion before any provider call. When one fixture fails, unrelated completed steps remain valid, dependent steps wait, and the controller stops at the configured retry limit with a concrete blocker.
 

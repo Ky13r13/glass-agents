@@ -9,6 +9,8 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `agents init` | Attach portable managed agent definitions to the exact selected project directory. |
 | `agents list` / `agents validate` | Inspect roles, tools, workflow limits and optional runtime availability without launching agents. |
 | `agents trust [--config PATH]` | Review and approve the project's commands and MCP servers, including [Docker checks](#run-a-disposable-docker-check). |
+| `agents propose GOAL --model MODEL --write FILE [--workflow default] [--config PATH] [--criteria FILE] [--prepare-only]` | [Propose an isolated edit](#propose-an-isolated-edit) and test the candidate in Docker. Repeat `--write` for each permitted file. |
+| `agents apply-proposal ID --approve SHA256` | Recheck the reviewed proposal and apply it to the working tree without staging or committing. |
 | `agents run GOAL [--workflow default] [--config PATH] [--prepare-only]` | Run the selected workflow: worker/check/reviewer feedback, or a swarm. |
 | `agents run GOAL --deliverable TEXT --boundary TEXT --criteria FILE` | [Link acceptance criteria to evidence](#link-acceptance-criteria-to-evidence) in a planned feedback workflow. |
 | `agents run GOAL --workflow SWARM [--replicas N] [--rounds N]` | Run parallel candidates in isolated Git worktrees; override copies per candidate (1–10) or maximum rounds (1–20). |
@@ -98,6 +100,80 @@ Start in a fresh Glass checkout with the managed dependencies installed. The exa
    ~~~
 
 Use fixed arguments, the default working directory and no dynamic inputs or context. List 1–256 distinct, non-hidden project files with forward slashes. Glass checks them against the source scan at execution and rejects links, globs and private paths. Inputs total at most 16 MiB. Check edits stay in the disposable workspace. Changing the image, file list, command, timeout or limits requires matching approval. See [sandbox limits and cleanup](SANDBOX_AND_MEMORY.md).
+
+## Propose an isolated edit
+
+**Inspect a tested patch before changing your source files.** This example uses Bash, Git, Glass with managed dependencies and the [local Docker setup above](#run-a-disposable-docker-check). Keep the same shell for all five steps.
+
+Use a trusted Ollama server on loopback with an installed local model. Ollama runs outside Docker. [Disable cloud features on the server](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) to keep inference local. The single request includes the goal, worker instructions, applicable project guidance, criteria and all files from the first required check. The model gets no tools.
+
+1. Create a disposable project with a broken `increment` function and a check that expects `increment(5) == 6`.
+
+   ~~~sh
+   cd "$(mktemp -d)"
+   git init -q
+   agentctl agents init
+   mkdir src
+   printf '%s\n' 'def increment(number):' '    return number - 1' > src/value.py
+   cat > check.py <<'PY'
+   from src.value import increment
+   assert increment(5) == 6
+   print('{"tests_passed":1}')
+   PY
+   ~~~
+
+2. Pin the local image and configure a fixed Docker check. Only `src` is in the worker's write scope.
+
+   ~~~sh
+   image=$(docker --host unix:///var/run/docker.sock image inspect --format '{{.ID}}' python:3.11-slim)
+   python3 - "$image" <<'PY'
+   import json, sys
+   from pathlib import Path
+   path = Path(".agentctl/agents.json")
+   cfg = json.loads(path.read_text(encoding="utf-8"))
+   cfg["agents"]["worker"]["write_scope"] = ["src"]
+   cfg["tools"]["verify"] = {
+       "argv": ["python3", "-B", "check.py"], "format": "json",
+       "sandbox": {"backend": "docker", "image": sys.argv[1], "files": ["src/value.py", "check.py"]}
+   }
+   cfg["workflows"]["default"]["required_checks"] = ["verify"]
+   path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+   PY
+   printf '%s\n' '[{"id":"AC","text":"Increment adds one","check":"verify","require_tests":true}]' > .agentctl/criteria.json
+   ~~~
+
+3. Replace `YOUR_INSTALLED_MODEL` with your local model name. Preview the endpoint, input files, write scope, checks and limits without starting Docker or calling the model.
+
+   ~~~sh
+   model='YOUR_INSTALLED_MODEL'
+   agentctl agents validate
+   agentctl agents propose "Make increment add one" --model "$model" --write src/value.py --criteria .agentctl/criteria.json --prepare-only
+   ~~~
+
+4. Review the command, image, files and limits at the trust prompt. If you approve those settings, request the patch. Command trust never authorizes applying a patch.
+
+   ~~~sh
+   agentctl agents trust
+   agentctl agents propose "Make increment add one" --model "$model" --write src/value.py --criteria .agentctl/criteria.json
+   ~~~
+
+5. Review `checks` and `criteria` in the JSON result. Replace `ID` with its `id` and inspect the patch. Stop here to decline. To apply a `proposed` result, replace `APPROVAL_SHA256` with the full 64-character `approval_sha256` from that result. The separate `patch_sha256` covers only the diff.
+
+   ~~~sh
+   cat .agentctl/proposals/ID/candidate.patch
+   agentctl agents apply-proposal ID --approve APPROVAL_SHA256
+   cat src/value.py
+   ~~~
+
+**Scope and limits**
+
+- Run from the Git root. Select a feedback or single workflow with at least one required check. Every required check must use Docker. The defaults are `.agentctl/agents.json` and workflow `default`.
+- Repeat `--write` for 1–12 existing UTF-8 files within both the worker's scope and the first check's file list. Glass allows up to 12 exact replacements, 64 KiB per fragment, 256 KiB per writable file and 2 MiB per patch. The prompt must fit the local context budget.
+- `--criteria FILE` is optional. Each criterion must name a required check. Here `require_tests` requires a reported passing test. Review the change itself because one passing example covers only one input.
+
+Glass uses the first check's image and files for the disposable writer, independently replays the edits and compares the bytes. Each check runs in a fresh container with its own selected files and matching edits. Containers have no network or checkout mount. There is no fallback to host execution. Ordinary `agents run`, `agents ask` and `agentctl verify` keep their existing behavior.
+
+Glass returns an approval digest only when all checks and criteria pass. Before applying, Glass revalidates command trust, the source snapshot, guidance, configuration, patch and check receipts. It reruns the checks without another model call. If a recheck fails, the source stays unchanged. Changes to the source, guidance or agent configuration require a new proposal. You can apply a proposal once. The edits stay unstaged.
 
 ## Recover an interrupted feedback run
 
