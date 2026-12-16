@@ -70,6 +70,30 @@ class ExecutionPolicy(BaseWorkspace):
         spec["allow_option_like_inputs"] = True
         self.assertFalse(trust_status(self.root, self.config)["trusted"])
 
+    def test_default_host_environment_omits_fixture_settings(self):
+        del self.config["tools"]["report"]["pass_env"]
+        grant_trust(self.root, self.config)
+        runtime = AgentRuntime(self.root, self.cfg, self.base / "run", self.config, "default", "Print settings")
+        with patch.dict(os.environ, GLASS_FIXTURE_COLOR="green", GLASS_FIXTURE_SIZE="medium"):
+            result = asyncio.run(runtime.tool("worker", "project_report", {}))
+        self.assertEqual(result["result"], ["src", None, None])
+
+    def test_swarm_checks_approval_before_applying_a_patch(self):
+        from agentctl.project import snapshot
+        from agentctl.swarm import integrate
+        from test_swarm import swarm_config
+
+        config = swarm_config()
+        config["tools"]["check"]["pass_env"] = ["GLASS_FIXTURE_COLOR"]
+        config = validate_config(config)
+        grant_trust(self.root, config)
+        write_json(store_path(), {"version": 1, "projects": {}})
+        baseline = snapshot(self.root, self.cfg)["fingerprint"]
+        with patch("agentctl.swarm.worktree.apply_patch") as apply, self.assertRaisesRegex(UserError, "not been approved"):
+            asyncio.run(integrate(self.root, self.cfg, self.base / "run", config, "default", baseline,
+                                  self.base / "candidate.patch"))
+        apply.assert_not_called()
+
     def test_request_limit_leaves_no_partial_command_folder(self):
         grant_trust(self.root, self.config)
         runtime = AgentRuntime(self.root, self.cfg, self.base / "run", self.config, "default", "Check limits")

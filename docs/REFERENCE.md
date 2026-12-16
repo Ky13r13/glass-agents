@@ -397,12 +397,14 @@ Run `agentctl agents trust --dry-run` in a project, optionally with `--config FI
 | --- | --- |
 | `READ_ONLY` | Inspect allowed project text, skills, peers, messages or evidence. |
 | `SAFE_MUTATION` | Send a local peer message or write within an assigned scope. A write can replace existing content. Keep a backup or use version control. |
-| `APPROVAL_REQUIRED` | Delegation uses the peer permissions of the launched role. Project commands and external MCP servers require separate operator trust for this project folder. |
+| `APPROVAL_REQUIRED` | `call_agent` uses the role's assigned peers without another prompt. Project commands and external MCP servers require separate operator trust for this project folder. |
 | `DENIED` | Default for unassigned or unknown tools. Active write scope, schema, path, budget and workflow checks can narrow the preview further. |
 
 Use `agentctl agents trust` (or `--yes` after review in scripts) or **Teams → Approve these commands**. Glass stores approvals in the user config's `trusted-commands.json` and rechecks them when launching a prepared managed run. Changing a command, working directory, MCP server, extra environment names or option-like argument permission requires a matching approval. Editing instructions, scopes or peers leaves command approval unchanged.
 
-Host project tools and required host checks inherit only the variables listed under `host_env` by default. If a build needs `BUILD_MODE`, add `"pass_env": ["BUILD_MODE"]` to the tool definition and approve it again. List up to 32 distinct names. Glass passes only variables that are set and rechecks approval before dispatching a tool with extra variables. Docker checks cannot request host variables. Keep the executable fixed, pass dynamic inputs as separate arguments, and keep the complete JSON request within 4 MiB.
+The `trusted` flag and digest cover configured commands and MCP servers. Review peer assignments and script contents separately.
+
+Host project tools and required host checks inherit only the variables listed under `host_env` by default. If a build needs `BUILD_MODE`, add `"pass_env": ["BUILD_MODE"]` to the tool definition and approve it again. List up to 32 distinct names matching `[A-Za-z_][A-Za-z0-9_]{0,127}`. Glass passes only variables that are set and rechecks approval before dispatching a tool with extra variables. Docker checks cannot request host variables. Keep the executable fixed, pass dynamic inputs as separate arguments, and keep the complete JSON request within 4 MiB.
 
 Host commands still have the OS account's file and network access. This policy applies to Glass-managed tools. Provider-native commands, MCP server internals and operator-supplied `agentctl verify` commands retain their own execution rules. See [where work runs](SAFETY_AND_STORAGE.md#choose-where-work-runs).
 
