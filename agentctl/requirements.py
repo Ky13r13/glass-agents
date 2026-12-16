@@ -27,11 +27,15 @@ def add_arguments(parser):
 def from_cli(args, root):
     brief = {key: getattr(args, key) for key in QUESTIONS if getattr(args, key) is not None}
     if args.criteria is not None:
-        path = Path(root) / args.criteria
-        if not path.is_file() or path.stat().st_size > 64 * 1024:
-            raise UserError("Supply a criteria JSON file of at most 64 KiB.")
-        brief["criteria"] = json.loads(path.read_text(encoding="utf-8-sig"))
+        brief["criteria"] = read_criteria(root, args.criteria)
     return brief
+
+
+def read_criteria(root, filename):
+    path = Path(root) / filename
+    if not path.is_file() or path.stat().st_size > 64 * 1024:
+        raise UserError("Supply a criteria JSON file of at most 64 KiB.")
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 def validate_criteria(items, workflow=None):

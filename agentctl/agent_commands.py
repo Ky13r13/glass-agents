@@ -18,6 +18,19 @@ from .runner import execute_run, print_run
 def add_commands(sub):
     parser = sub.add_parser("agents", help="Project-local agents, tool contracts, delegation, and feedback loops.")
     commands = parser.add_subparsers(dest="agents_command", required=True)
+    propose = commands.add_parser("propose", allow_abbrev=False, help="Make and test a patch in disposable Docker workspaces.")
+    propose.add_argument("goal")
+    propose.add_argument("--write", action="append", required=True, metavar="FILE",
+                         help="One existing file the worker may edit. Repeat for more files.")
+    propose.add_argument("--model", required=True, help="Installed Ollama model for a single tool-free edit request.")
+    propose.add_argument("--workflow", default="default")
+    propose.add_argument("--config")
+    propose.add_argument("--criteria", metavar="FILE", help="Optional check-only criteria for the candidate.")
+    propose.add_argument("--prepare-only", action="store_true", help="Preview inputs without starting Docker or a model.")
+    integrate = commands.add_parser("apply-proposal", allow_abbrev=False,
+                                    help="Recheck and apply one explicitly approved proposal to the working tree.")
+    integrate.add_argument("proposal_id")
+    integrate.add_argument("--approve", required=True, metavar="SHA256", help="Full approval digest of the reviewed proposal.")
     commands.add_parser("init", help="Create portable project agent definitions, preserving existing files.")
     commands.add_parser("skills", help="List skills bundled with Glass and their descriptions.")
     ecc = commands.add_parser("ecc-handoff", help="Project skill metadata from a trusted ECC checkout.")
@@ -188,6 +201,16 @@ def apply_candidate(root, cfg, record, args):
 
 def dispatch_agents(root, cfg, args):
     command = args.agents_command
+    if command in {"propose", "apply-proposal"}:
+        from .proposals import apply_proposal, propose
+        require_init(root)
+        with lock(state_dir(root) / "operation.lock"):
+            if command == "propose":
+                result = propose(root, cfg, args)
+            else:
+                result = apply_proposal(root, cfg, args.proposal_id, args.approve)
+        output(result)
+        return 0 if result["status"] in {"preview", "proposed", "applied"} else 1
     if command == "skills":
         from .skills import CATALOG
         output(CATALOG)

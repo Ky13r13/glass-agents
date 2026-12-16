@@ -93,6 +93,8 @@ Glass uses the last three matching check outcomes to warn the planner about recu
 
 **Required checks run on the host by default.** [Run one check in disposable Docker](docs/REFERENCE.md#run-a-disposable-docker-check) to give it only the files you select, with networking disabled and no checkout mount. If Docker is unavailable, Glass blocks that check without retrying it on the host. Agents, provider tools and `agentctl verify` keep their existing permissions. See [execution boundaries and project memory](docs/SANDBOX_AND_MEMORY.md).
 
+**[Propose an isolated edit](docs/REFERENCE.md#propose-an-isolated-edit)** with `agentctl agents propose`. Choose an installed Ollama model and the existing files it may change. Glass requests edits once without tools, compares the Docker writer's result with its own replay and runs each required check in a fresh container. Review the patch and evidence before using `agentctl agents apply-proposal` with the exact approval digest. Only a successful recheck lets Glass change your source files.
+
 Glass keeps ordinary findings separate from blocked steps. When several agents report the same blocked step, Glass checks all their citations and asks the planner for one correction. A stale citation or a second failure after correction stops the run.
 
 Glass includes hosted Codex and OpenCode role instructions in the run packet. Experimental `codex-local` uses a separate role file to keep its prompt small. If two consecutive reviews report inaccessible role instructions and scanned source stays unchanged, Glass stops the revision loop with a blocked status.
@@ -240,6 +242,7 @@ Prepared runs are refused if the packet, scanned source, or observed instruction
 | `.agentctl/REPO_MAP.md` | Generated file navigation and inferred command candidates. |
 | `.agentctl/HANDOFF.md` | Human-readable continuation state and explicit next action. |
 | `.agentctl/handoff.json` | Source snapshot associated with the handoff. |
+| `.agentctl/proposals/<id>/` | Candidate patch, proposal details, check receipts and any application record. |
 | `.agentctl/state.sqlite3` | Run metadata, usage, status, and verification records. |
 | `.agentctl/runs/<id>/PACKET.md` | Task-specific startup context. |
 | `.agentctl/runs/<id>/manifest.json` | Included files, reasons, hashes, selected lines, and estimated tokens. |

@@ -40,3 +40,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: python -m unittest -v test_sandbox_policy test_sandbox test_sandbox_ui
+      - name: Isolated writer and proposal approval
+        env:
+          PYTHONPATH: tests
+        run: python -m unittest -v test_proposal_patch test_proposal_model test_writer_sandbox test_proposals

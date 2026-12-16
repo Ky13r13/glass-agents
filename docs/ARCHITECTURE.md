@@ -120,6 +120,12 @@ Glass uses two comparisons because freshness and write auditing answer different
 
 Glass file tools check paths before writing. External CLI processes use their own permissions. Scope audits detect observed changes after execution and cannot prevent every write. The Git command wrapper disables several configured helpers, including repository hooks and filesystem monitors. Repository-configured clean and smudge filters can still run. See [safety and storage](SAFETY_AND_STORAGE.md).
 
+## Isolated patch proposals
+
+[`agents propose`](REFERENCE.md#propose-an-isolated-edit) holds the project operation lock while [proposals.py](../agentctl/proposals.py) snapshots the Git checkout and approved inputs. [proposal_model.py](../agentctl/proposal_model.py) requests exact replacements from a loopback model. The [Docker writer](../agentctl/sandbox.py) and [host validator](../agentctl/proposal_patch.py) apply the replacements independently. Glass constructs the diff only if their results match. Git validation uses temporary metadata with project filters disabled.
+
+Each required check runs in another container against the candidate contents selected by that check's manifest. Proposal receipts stay separate from checkout readiness. Applying requires a second exclusive command, explicit approval, unchanged inputs and fresh checks. See [what each stage can access](SANDBOX_AND_MEMORY.md#isolated-writers).
+
 ## When writers can run in parallel
 
 [SwarmRuntime](../agentctl/swarm.py) gives each candidate a separate [Git worktree](../agentctl/worktree.py) based on the starting working tree. Each candidate has its own files, tools and check results. The swarm shares time and reported-cost limits across candidates and asks critics to rank the eligible results. It keeps the original project locked during the run.
