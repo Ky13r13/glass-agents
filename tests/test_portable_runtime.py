@@ -237,6 +237,11 @@ send(method='turn/completed', params=dict(threadId='t', turn=dict(id='turn', sta
         write_json(directory / (ident + "-result.json"), {"detail": "Keep this result."})
         with patch.dict(os.environ, {"GLASS_CONFIG_HOME": str(directory.parent)}), \
              patch("agentctl.uninstall.task_request", return_value={"state": "Running"}) as scheduler:
+            if sys.platform == "darwin":
+                remove_schedules()
+                scheduler.assert_not_called()
+                self.assertEqual(len(list(directory.glob("*.json"))), 3)
+                return
             with self.assertRaisesRegex(UserError, "finish"):
                 remove_schedules()
             scheduler.assert_called_once_with(ident, "status")

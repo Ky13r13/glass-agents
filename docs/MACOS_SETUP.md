@@ -20,6 +20,8 @@ The launcher uses the checkout's `.venv/bin/python` when present, otherwise `pyt
 
 Use an isolated environment in this checkout. This downloads the optional dependencies without changing your system Python or other projects.
 
+On Intel Macs, pip may build the `cryptography` dependency from source. If it asks for a compiler, Rust or OpenSSL, follow the [macOS build instructions](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos) and retry the pip command. The dashboard launcher alone needs only Python.
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate

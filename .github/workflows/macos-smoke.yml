@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Check the source launcher and standalone install
         run: |
           test -x "./Open Glass.command"
@@ -38,7 +40,7 @@ jobs:
           assert info["architecture"] == platform.machine()
           assert info["ram_gib"] > 0
           PY
-      - run: python3 -m pip install '.[agents]'
+      - run: python3 -m pip install 'jsonschema>=4.20,<5' .
       - name: Check the installed CLI and offline worker from outside the checkout
         run: |
           cd "$RUNNER_TEMP"
@@ -49,3 +51,8 @@ jobs:
           PYTHONPATH: tests
         run: |
           python3 -m unittest -v test_macos test_portable_runtime test_project_scan test_dashboard.BrowserLaunch test_dashboard.DashboardWorkspace.test_project_picker_initializes_only_the_confirmed_folder
+      - name: Install and import the managed team dependencies
+        run: |
+          python3 -m pip install '.[agents]'
+          python3 -m pip check
+          python3 -c 'import claude_agent_sdk, jsonschema, mcp'
