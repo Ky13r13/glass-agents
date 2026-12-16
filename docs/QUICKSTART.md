@@ -43,7 +43,7 @@ If the browser asks you to sign in, open the latest complete single-use link fro
 
 ## 3. Read the review
 
-1. Under **Agents → Runs**, select the task beginning **Managed · Revise note.txt**.
+1. Under **Agents → Runs**, select the task beginning **Revise note.txt**.
 2. Open **Activity** and select **worker** on the map. Look for the message asking the advisor to inspect the note.
 
 ![Communication map showing the controller, worker, advisor, reviewer, project files and check command](activity.png)

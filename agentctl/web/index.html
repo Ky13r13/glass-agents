@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="agentctl-token" content="__AGENTCTL_TOKEN__">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0a0b0d">
+  <meta name="theme-color" content="#101215">
   <title>Glass · Agent workspace</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
@@ -16,7 +16,6 @@
 </head>
 <body>
 
-<div class="light-field" aria-hidden="true"><span></span><span></span><span></span></div>
 <header class="topbar">
   <a class="brand" href="/" aria-label="Glass home"><span class="brand-mark" id="glass-mascot" aria-hidden="true"></span>Glass</a>
   <button class="project-switch" id="project-info" title="Inspect workspace"><span id="project-name">Loading…</span></button>
@@ -58,8 +57,8 @@
       <section class="detail">
         <div id="selection-empty" class="panel selection-empty">
           <div id="empty-portrait" class="empty-portrait" aria-hidden="true"></div>
-          <h2>Your workspace is quiet</h2>
-          <p>Describe what you need in plain words. Glass prepares the right agent, and every agent is see-through: you can watch each step, message and result as it happens.</p>
+          <h2>Start a run</h2>
+          <p>Give an agent a task, review its access, and follow its activity here. Open Results to inspect changes and check evidence.</p>
           <button class="button primary" id="empty-launch">＋ New agent</button>
         </div>
         <div id="selection-detail" hidden>
@@ -94,10 +93,12 @@
     </div>
   </section>
   <section id="view-teams" class="view" hidden>
-    <h1 class="page-title">Teams</h1>
-    <button type="button" class="button secondary" id="open-swarm">Swarm</button>
+    <div class="view-toolbar">
+      <h1 class="page-title">Teams</h1>
+      <button type="button" class="button secondary" id="open-swarm">Swarm</button>
+      <button type="button" class="button secondary" id="team-reload" hidden>Reload</button>
+    </div>
     <p id="team-status" role="status" class="muted"></p>
-    <button type="button" class="button secondary" id="team-reload" hidden>Reload</button>
     <section id="team-progress" class="draft-progress" aria-label="Team draft progress" hidden>
       <div class="draft-progress-head"><strong id="team-progress-stage" role="status"></strong><span id="team-progress-time"></span></div>
       <progress id="team-progress-bar" aria-label="Team draft in progress"></progress>
@@ -203,8 +204,11 @@
     </div>
     <div id="plan-graph" class="panel" aria-label="Task dependencies"></div>
   </section>
-  <section id="view-history" class="view" hidden><h1 class="page-title">History</h1>
-    <button type="button" class="button secondary" id="retention-open">Manage logs</button>
+  <section id="view-history" class="view" hidden>
+    <div class="view-toolbar">
+      <h1 class="page-title">History</h1>
+      <button type="button" class="button secondary" id="retention-open">Manage logs</button>
+    </div>
     <div id="history-content" class="panel"></div>
   </section>
   <!-- GLASS_DOCS -->
