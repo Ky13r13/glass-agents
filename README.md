@@ -89,7 +89,9 @@ The controller runs **worker → command checks → reviewer → revision**, unt
 
 **Check each requirement separately.** In a planned feedback workflow, select **Link each criterion to evidence** or pass `--criteria criteria-csv.json` in place of `--acceptance`. Choose a required command, a source line to inspect, or an explicit human decision for each ID. **Results → Check readiness** lists unresolved criteria first. Open a check ID to see what ran. [Try the CSV example](docs/REFERENCE.md#link-acceptance-criteria-to-evidence).
 
-Glass uses the last three matching check outcomes to warn the planner about recurring gaps. Every new run still needs fresh evidence. **Required project commands execute on the host.** Review them before granting trust. See [what persists and how sandboxing would work](docs/SANDBOX_AND_MEMORY.md).
+Glass uses the last three matching check outcomes to warn the planner about recurring gaps. Every new run still needs fresh evidence.
+
+**Required checks run on the host by default.** [Run one check in disposable Docker](docs/REFERENCE.md#run-a-disposable-docker-check) to give it only the files you select, with networking disabled and no checkout mount. If Docker is unavailable, Glass blocks that check without retrying it on the host. Agents, provider tools and `agentctl verify` keep their existing permissions. See [execution boundaries and project memory](docs/SANDBOX_AND_MEMORY.md).
 
 Glass keeps ordinary findings separate from blocked steps. When several agents report the same blocked step, Glass checks all their citations and asks the planner for one correction. A stale citation or a second failure after correction stops the run.
 

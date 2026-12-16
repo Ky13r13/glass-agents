@@ -19,3 +19,12 @@ jobs:
           python-version: '3.11'
       - run: python3 -m pip install '.[agents]'
       - run: python3 -m unittest discover -s tests -v
+      - name: Run disposable Docker checks
+        timeout-minutes: 5
+        run: |
+          # Official Python 3.11-slim image. Glass only receives the local image ID.
+          image=docker.io/library/python@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+          docker pull "$image"
+          id=$(docker image inspect --format '{{.ID}}' "$image")
+          [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          GLASS_TEST_DOCKER_IMAGE="$id" python3 -m unittest discover -s tests -p test_sandbox_docker.py -v

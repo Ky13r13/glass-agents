@@ -61,12 +61,21 @@ def review(root, cfg, spec):
     trust = trust_status(root, config)
     from .requirements import QUESTIONS
     selected = config.get("workflows", {}).get(workflow, {})
+    checks = selected.get("required_checks", [])
     fields = {}
+    sandboxes = {}
+    for name in dict.fromkeys(checks):
+        tool = config["tools"][name]
+        if "sandbox" in tool:
+            sandboxes[name] = {**tool["sandbox"], "timeout_seconds": tool["timeout_seconds"]}
+    if sandboxes:
+        from .sandbox import LIMITS
+        fields.update(check_sandboxes=sandboxes, sandbox_limits=LIMITS)
     if selected.get("planner"):
         fields.update(requirement_questions=QUESTIONS, supports_criteria=selected.get("type") == "feedback")
     return {**fields, "project": str(root), "roles": roles, "revision": revision,
             "includes": spec.get("includes", []), "commands_approved": trust["trusted"],
-            "required_checks": selected.get("required_checks", [])}
+            "required_checks": checks}
 
 
 def role(root, cfg, name, backend, model, scope, tools, servers):

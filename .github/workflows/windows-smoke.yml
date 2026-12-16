@@ -36,3 +36,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: python -m unittest -v test_criteria test_criteria_flow test_dashboard_criteria test_test_counts test_evidence test_revision_evidence test_criterion_memory
+      - name: Disposable check policy and execution boundary
+        env:
+          PYTHONPATH: tests
+        run: python -m unittest -v test_sandbox_policy test_sandbox test_sandbox_ui

@@ -112,6 +112,38 @@ function criteriaEditor(fields, acceptance, checks) {
   });
 }
 
+function reviewChecks(content, plan) {
+  const sandboxes = plan.check_sandboxes || {};
+  const counts = new Map(), host = [];
+  for (const name of plan.required_checks) {
+    if (Object.hasOwn(sandboxes, name)) counts.set(name, (counts.get(name) || 0) + 1);
+    else host.push(name);
+  }
+  if (host.length) {
+    const label = counts.size ? 'Checks on the project host' : 'Required checks run on the project host';
+    content.append(node('p', '', label + ' · ' + host.join(', ')));
+  }
+  if (!counts.size) return;
+  const block = node('section', 'access-role');
+  block.append(node('h3', '', 'Disposable Docker checks'),
+    node('p', '', 'Each check gets a fresh container. Network disabled · No live mounts · No host fallback.'),
+    node('p', 'muted', plan.sandbox_limits));
+  for (const [name, count] of counts) {
+    const target = sandboxes[name];
+    const label = name + (count > 1 ? ' × ' + count : '');
+    infoRow(block, label, 'Docker · ' + target.timeout_seconds + ' s timeout');
+    infoRow(block, 'Image ID', target.image);
+    const files = target.files;
+    if (files.length <= 5) infoRow(block, 'Files copied in', files.join('\n'));
+    else {
+      const details = disclosure('Review all ' + files.length + ' files copied in');
+      details.append(node('pre', '', files.join('\n')));
+      block.append(details);
+    }
+  }
+  content.append(block);
+}
+
 async function reviewedRequest(route, spec) {
   const dialog = $('access-review-dialog');
   if (dialog.open) throw new Error('Finish the current access review first.');
@@ -158,6 +190,7 @@ async function reviewedRequest(route, spec) {
     }
     content.append(criteria);
   }
+  reviewChecks(content, plan);
   for (const role of plan.roles) {
     const block = node('section', 'access-role');
     block.append(node('h3', '', role.name + ' · ' + (BACKENDS[role.backend] || role.backend)),
@@ -172,7 +205,6 @@ async function reviewedRequest(route, spec) {
     content.append(block);
   }
   if (plan.includes.length) content.append(node('p', '', 'Included files · ' + plan.includes.join(', ')));
-  if (plan.required_checks.length) content.append(node('p', '', 'Required checks run on the project host · ' + plan.required_checks.join(', ')));
   if (!plan.commands_approved) content.append(node('p', 'error-text', 'Approve this project’s commands in Teams before launching.'));
   $('access-review-approve').disabled = !plan.commands_approved;
   dialog.returnValue = '';

@@ -41,7 +41,9 @@ def team_state(root):
         "trust": {key: trust[key] for key in ("required", "trusted", "sha256", "description")},
         "max_agents": MAX_MANAGED_AGENTS,
         "available_skills": CATALOG,
-        "available_tools": {name: spec["description"] for name, spec in config["tools"].items()},
+        # Disposable checks belong to the controller and cannot be assigned to an agent.
+        "available_tools": {name: spec["description"] for name, spec in config["tools"].items()
+                            if "sandbox" not in spec},
         "agents": [{"name": name, "skills": agent["skills"], "project_tools": agent["project_tools"],
                     "tool_transport": agent["tool_transport"], **{field: agent.get(field) for field in EDITABLE}}
                    for name, agent in config["agents"].items()],
