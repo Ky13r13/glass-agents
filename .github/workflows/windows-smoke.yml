@@ -28,3 +28,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: python -m unittest -v test_readiness test_dashboard_readiness test_latest_task test_resume_brief
+      - name: Feedback recovery and response style
+        env:
+          PYTHONPATH: tests
+        run: python -m unittest -v test_recovery test_recovery_process test_dashboard_recovery test_dashboard_results test_output_style

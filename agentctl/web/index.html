@@ -66,7 +66,8 @@
             <div class="detail-title"><span class="agent-avatar" id="detail-avatar" aria-hidden="true"></span><div><h2 id="detail-name">Agent</h2><div id="detail-subtitle" class="muted"></div></div></div>
             <div class="detail-actions"><span id="detail-status" class="status"></span><button class="button secondary small" id="change-run-access" hidden>Write access</button><button class="button danger small" id="stop-agent">Stop</button><button class="button secondary small" id="repeat-agent">Run again</button></div>
           </div>
-          <div class="panel flow-panel">
+          <div class="tabs" role="tablist"><button role="tab" aria-selected="true" class="tab active" data-tab="activity">Activity</button><button role="tab" aria-selected="false" class="tab" data-tab="results">Results</button><button role="tab" aria-selected="false" class="tab" data-tab="details">Details</button></div>
+          <div class="panel flow-panel" id="flow-panel">
             <div class="flow-head">
               <h3>Communication map</h3>
               <div class="flow-legend" aria-label="Arrow types"><span class="lg task">task</span><span class="lg result">result</span><span class="lg message">message</span><span class="lg review">review</span><span class="lg tool">tool</span><span class="lg model">model / network</span></div>
@@ -79,7 +80,6 @@
               <div class="inspector-actions"><button class="button secondary small" id="inspector-message" type="button" hidden>Write message</button><button class="text-button" id="flow-clear" type="button">Show all activity</button></div>
             </section>
           </div>
-          <div class="tabs" role="tablist"><button role="tab" aria-selected="true" class="tab active" data-tab="activity">Activity</button><button role="tab" aria-selected="false" class="tab" data-tab="results">Results</button><button role="tab" aria-selected="false" class="tab" data-tab="details">Details</button></div>
           <div id="tab-activity" class="tab-content">
             <div class="activity-toolbar"><span id="stream-label" class="muted">Waiting for events</span><label><input type="checkbox" id="autoscroll" checked> Follow</label></div>
             <div id="activity-feed" class="activity-feed" aria-live="polite"></div>

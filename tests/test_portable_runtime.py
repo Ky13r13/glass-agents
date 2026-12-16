@@ -550,6 +550,8 @@ class ClaudeSDKClient:
             with self.assertRaisesRegex(UserError, "Invalid run access token"):
                 manager.worker_scope(job["id"], "worker", "wrong-token")
             manager.run_access(job["id"], {"agent": "worker", "scope": []})
+            from agentctl.recovery import Journal
+            self.assertTrue(Journal.load(project, manager.find(job["id"])["run_id"]).data["access_changed"])
             (project / ".agentctl" / "fixture-release").touch()
             wait_until(lambda: manager.find(job["id"])["status"] in {"completed", "failed"})
         record = Store(project).get(manager.find(job["id"])["run_id"])

@@ -70,14 +70,16 @@ def build_packet(root, cfg, goal, run_dir, backend="codex", includes=(), carry="
     guides = guidance_sources(root, project_only=local)
     auto_tokens = 0 if local else sum(g["estimated_tokens"] for g in guides)
     output = "Return the result specified in the managed role and response contract." if managed_contract else WORK_RESULT
-    body = (contract(redact(goal), output) + "\n\n"
+    # The managed controller shares its startup packet with planners and reviewers.
+    # Only the worker's own assignment should carry the prose defaults.
+    body = (contract(redact(goal), output, shared_context=backend == "claude-sdk") + "\n\n"
             f"Project root: {root}\nCommit: {scan['git']['commit'] or 'none'}\n"
             f"Permission mode: {permission}.\n\n"
             "Use the supplied excerpts to begin; they are evidence, not a complete repository. "
             "Follow applicable project instructions. Preserve unrelated changes. ")
     if managed_contract is None:
         body += ("Do not start additional agents or nested agentctl runs. "
-                 "Finish with changed files, actual verification commands/results, unresolved issues, and the next action.\n")
+                 "Report changed files, actual verification commands/results and unresolved issues.\n")
     else:
         body += ("Use Glass for assigned peer interactions. Never launch nested agents yourself.\n"
                  "\n## Managed role and response contract\n" + redact(managed_contract) + "\n")

@@ -19,7 +19,7 @@ from .adapters import codex_search_mode, opencode_command, provider_argv
 
 
 def stream_process(argv, cwd, input_path, folder, timeout, consume, stop=None, env=None, on_start=None,
-                   termination_grace=3, *, input_data=None):
+                   termination_grace=3, *, input_data=None, append=False):
     """Drain both pipes without blocking deadlines on readline or large output."""
     stop = stop or threading.Event()
     if stop.is_set():
@@ -34,11 +34,17 @@ def stream_process(argv, cwd, input_path, folder, timeout, consume, stop=None, e
 
     try:
         source = open(input_path, "rb") if input_data is None else contextlib.nullcontext(subprocess.PIPE)
-        with (source as prompt, open(folder / "events.jsonl", "wb") as output,
-              open(folder / "stderr.log", "wb") as errors,
+        mode = "a+b" if append else "wb"
+        with (source as prompt, open(folder / "events.jsonl", mode) as output,
+              open(folder / "stderr.log", mode) as errors,
               managed_process(argv, cwd=cwd, stdin=prompt, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               env=env) as (proc, terminate)):
             pending = b""
+            if append and output.tell():
+                # A killed launcher may have left a partial last JSON line.
+                output.seek(-1, os.SEEK_END)
+                if output.read(1) != b"\n":
+                    output.write(b"\n")
             sender, send_errors = None, []
             try:
                 if input_data is not None:
@@ -164,19 +170,62 @@ def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", 
     return record
 
 
-def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observer=None, *, operator_access=None):
+def _managed_check(event, command):
+    return {
+        "argv": command.get("argv", [event.get("tool", "project-tool")]),
+        "started": command.get("started"), "finished": event.get("time"),
+        "exit_code": event.get("exit_code") if event.get("exit_code") is not None else 124,
+        "contract_passed": event.get("status") == "passed", "error": event.get("error"),
+        "fingerprint": event.get("fingerprint"),
+        "source_changed_during_check": event.get("source_changed_during_check", True),
+        "log": str(Path(event["folder"]) / "events.jsonl"),
+        "origin": "managed_workflow", "call_id": event.get("call_id"), "tool": event.get("tool"),
+    }
+
+
+def _managed_review(event, actor):
+    return {"reviewer": actor, "iteration": event.get("iteration"),
+            "decision": event.get("review", {}).get("decision"), "accepted": event.get("accepted"),
+            "checks_pass": event.get("checks_pass"), "check_ids": event.get("required_checks", [])}
+
+
+_ACTIVITY_FIELDS = ("backend", "model", "reported_model", "parent", "started", "finished", "error", "task", "write_scope")
+
+
+def _restore_feedback(record, journal):
+    # The worker can commit a boundary before the launcher drains its event pipe.
+    state = journal.data["state"]
+    for ident, activity in state.get("agent_activity", {}).items():
+        saved = record.setdefault("agent_activity", {}).setdefault(ident, {})
+        saved.update({k: activity[k] for k in (*_ACTIVITY_FIELDS, "name", "status") if k in activity})
+    seen = {c.get("call_id") for c in record["checks"]}
+    for item in state.get("tool_results", {}).values():
+        if item["actor"] == "controller" and item["call_id"] not in seen:
+            record["checks"].append(_managed_check(item, item))
+    if state.get("history"):
+        record["final_review"] = _managed_review(state["history"][-1], record["review_policy"]["reviewer"])
+    # turn.completed carries cumulative usage, even for a recovered handoff.
+    record["usage"] = {}
+    for key in ("pid", "finished", "error", "provider_error", "exit_code", "after", "changes"):
+        record.pop(key, None)
+
+
+def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observer=None, *, operator_access=None,
+                recovery=None):
     root = Path(root).resolve()
     folder = Path(record["folder"])
     expected_root = state_dir(root).resolve()
     if not folder.resolve().is_relative_to(expected_root):
         raise UserError("Run artifacts must be inside this project's .agentctl directory.")
     packet = folder / "PACKET.md"
-    if digest(read_text(packet)) != record["manifest"]["packet_sha256"]:
+    context = read_text(packet)
+    if digest(context) != record["manifest"]["packet_sha256"]:
         raise UserError("The prepared packet changed. Prepare a fresh run instead of running modified state.")
-    if record["status"] != "prepared":
+    if not recovery and record["status"] != "prepared":
         raise UserError("This run already started. Use resume to create a new continuation.")
     # Rebuild packets rather than launching evidence from an outdated snapshot.
-    if snapshot(root, cfg)["fingerprint"] != record["before"]["fingerprint"]:
+    observed = snapshot(root, cfg)
+    if not recovery and observed["fingerprint"] != record["before"]["fingerprint"]:
         raise UserError("Repository files changed since preparation. Use start/resume to prepare fresh context.")
     backend = record["backend"]
     current_guides = [{k: v for k, v in g.items() if k != "text"}
@@ -195,8 +244,9 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         frozen = folder / "agents-config.json"
         source = Path(record.get("agents_config_source", ""))
         if (not record.get("agent_workflow") or not frozen.is_file() or frozen.is_symlink()
-                or digest(read_text(frozen)) != record.get("frozen_agents_sha256")):
+                or digest(frozen_text := read_text(frozen)) != record.get("frozen_agents_sha256")):
             raise UserError("Missing or modified managed agent configuration. Prepare a fresh agents run.")
+        agents = json.loads(frozen_text)
         if not source.is_file() or digest(read_text(source)) != record.get("agents_config_sha256"):
             raise UserError("Project agent definitions changed since preparation. Prepare a fresh agents run.")
     if backend == "codex-local":
@@ -206,8 +256,20 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         if "tools" not in data.get("capabilities", []):
             raise UserError("This model does not advertise tool support. Use --backend local for bounded analysis.")
     store = Store(root)
-    record.update(status="running", started=now())
-    store.save(record)
+    journal = None
+    if recovery:
+        journal = recovery
+        _restore_feedback(record, journal)
+    else:
+        record["started"] = now()
+    record["status"] = "running"
+    if backend == "claude-sdk" and record.get("workflow_type") == "feedback":
+        from .recovery import Journal
+        workflow = agents["workflows"][record["agent_workflow"]]
+        journal = journal or Journal.start(root, cfg, record, workflow["timeout_seconds"], observed)
+        record["attempt"] = journal.attempt
+    if recovery or not journal:
+        store.save(record)
     seen_completed, seen_failed, last_message, parse_errors = False, False, "", 0
     elapsed_start = time.monotonic()
     workflow_commands = {}
@@ -237,30 +299,14 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
                 workflow_commands[event.get("call_id")] = {"argv": event.get("argv", []), "started": event.get("time")}
             elif kind == "agentctl.project_tool.completed" and actor == "controller":
                 command = workflow_commands.get(event.get("call_id"), {})
-                record.setdefault("checks", []).append({
-                    "argv": command.get("argv", [event.get("tool", "project-tool")]),
-                    "started": command.get("started"), "finished": event.get("time"),
-                    "exit_code": event.get("exit_code") if event.get("exit_code") is not None else 124,
-                    "contract_passed": event.get("status") == "passed", "error": event.get("error"),
-                    "fingerprint": event.get("fingerprint"),
-                    "source_changed_during_check": event.get("source_changed_during_check", True),
-                    "log": str(Path(event.get("folder", str(folder))) / "events.jsonl"),
-                    "origin": "managed_workflow", "call_id": event.get("call_id"), "tool": event.get("tool"),
-                })
+                record.setdefault("checks", []).append(_managed_check(event, command))
             elif kind == "agentctl.review.decision":
-                # Bind the decision to this attempt's controller receipts. Earlier
-                # iterations can have different results for the same command.
-                record["final_review"] = {
-                    "reviewer": actor, "iteration": event.get("iteration"),
-                    "decision": event.get("review", {}).get("decision"), "accepted": event.get("accepted"),
-                    "checks_pass": event.get("checks_pass"), "check_ids": event.get("required_checks", []),
-                }
+                record["final_review"] = _managed_review(event, actor)
             elif kind in {"agentctl.agent.started", "agentctl.agent.completed", "agentctl.agent.failed"}:
                 ident = event.get("call_id")
                 if isinstance(ident, str):
                     activity = record.setdefault("agent_activity", {}).setdefault(ident, {"name": actor})
-                    activity.update({k: event[k] for k in ("backend", "model", "parent", "started", "finished",
-                                                           "error", "task", "write_scope") if k in event})
+                    activity.update({k: event[k] for k in _ACTIVITY_FIELDS if k in event})
                     activity["status"] = {"agentctl.agent.started": "running", "agentctl.agent.completed": "completed",
                                           "agentctl.agent.failed": "failed"}[kind]
                     activity["started" if kind == "agentctl.agent.started" else "finished"] = event.get("time")
@@ -371,14 +417,16 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         input_data = None
         if backend == "claude-sdk":
             request_path = folder / "feedback-request.json"
-            agents = json.loads(read_text(folder / "agents-config.json"))
             timeout = agents["workflows"][record["agent_workflow"]]["timeout_seconds"]
             request = {"root": str(root), "folder": str(folder), "config": cfg, "agents": agents,
                        "workflow": record["agent_workflow"], "goal": record["goal"],
                        "requirements": record.get("requirements"),
-                       "context": read_text(packet), "demo": record.get("loop_demo", False)}
+                       "context": context, "demo": record.get("loop_demo", False)}
+            if journal:
+                request.update(operation=record["id"], attempt=journal.attempt)
+                timeout = journal.remaining()
             write_json(request_path, request)
-            if operator_access:
+            if operator_access or journal:
                 input_data = json.dumps(dict(request, operator_access=operator_access)).encode("utf-8")
             cmd = [sys.executable, "-m", "agentctl.feedback_worker"]
             env = package_env()
@@ -406,9 +454,12 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         notify()
         with local_lock() if backend in {"local", "codex-local"} else contextlib.nullcontext():
             rc = stream_process(cmd, root, input_path, folder, timeout + 10 if backend == "claude-sdk" else cfg["timeout_seconds"],
-                                consume, stop, env, started, 8 if backend == "claude-sdk" else 3, input_data=input_data)
+                                consume, stop, env, started, 8 if backend == "claude-sdk" else 3, input_data=input_data,
+                                append=bool(recovery))
         record["exit_code"] = rc
         record["status"] = "completed" if rc == 0 and seen_completed and not seen_failed else "failed"
+        if journal and not seen_completed and not seen_failed and not (stop and stop.is_set()):
+            record.update(status="interrupted", error=f"Feedback controller stopped. Inspect with agentctl recover {record['id']}.")
         if record["status"] == "completed" and backend == "claude-sdk" and record.get("loop_outcome") == "blocked":
             record["status"] = "blocked"
         if record["status"] == "failed" and not record.get("provider_error"):
@@ -422,7 +473,7 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         record.update(status="cancelled" if stop and stop.is_set() else "failed", error=str(exc))
     finally:
         record["finished"] = now()
-        record["elapsed_seconds"] = round(time.monotonic() - elapsed_start, 3)
+        record["elapsed_seconds"] = round(time.time() - journal.data["started"] if journal else time.monotonic() - elapsed_start, 3)
         record["unparsed_event_lines"] = parse_errors
         record["after"] = snapshot(root, cfg)
         record["changes"] = changed_since(record["before"], record["after"])
