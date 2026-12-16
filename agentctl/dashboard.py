@@ -12,6 +12,7 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+from socketserver import TCPServer
 import sys
 import tempfile
 import threading
@@ -823,8 +824,15 @@ class DashboardServer(ThreadingHTTPServer):
         allow_reuse_address = False
         allow_reuse_port = False
 
-        def server_bind(self):
+    def server_bind(self):
+        if sys.platform == "win32":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        if sys.platform == "darwin" and self.server_address[0] == "127.0.0.1":
+            # HTTPServer normally resolves the host name after binding. A Mac
+            # without working DNS can stall here even for a loopback address.
+            TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address
+        else:
             super().server_bind()
 
     def __init__(self, address, dashboard=None, announce=None):

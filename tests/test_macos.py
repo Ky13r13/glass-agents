@@ -29,6 +29,13 @@ class MacIntegration(unittest.TestCase):
             root.assert_called_once_with("My project")
             serve.assert_called_with(root.return_value, 8765, True, False)
 
+    def test_loopback_startup_does_not_wait_for_dns(self):
+        with patch.object(dashboard.socket, "getfqdn", side_effect=AssertionError("unexpected DNS lookup")), \
+                dashboard.DashboardServer(("127.0.0.1", 0)) as server:
+            self.assertEqual(server.server_name, "127.0.0.1")
+            self.assertGreater(server.server_port, 0)
+            self.assertEqual(server.server_port, server.socket.getsockname()[1])
+
     def test_signed_in_picker_uses_fixed_script_and_handles_cancel(self):
         folder = "/Users/Fixture/Équipe A/"
         with dashboard.DashboardServer(("127.0.0.1", 0)) as server, \
