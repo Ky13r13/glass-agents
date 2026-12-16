@@ -1,5 +1,15 @@
 # Commands and configuration
 
+[All guides](README.md) · [First task](QUICKSTART.md) · [Common CLI workflows](CLI_GUIDE.md)
+
+| Task | Jump to |
+| --- | --- |
+| Check a result | [Readiness](#readiness-for-human-review) · [Criteria and evidence](#link-acceptance-criteria-to-evidence) |
+| Restart work | [Interrupted run](#recover-an-interrupted-feedback-run) · [New run with context](#continuing-a-task) |
+| Isolate work | [Docker check](#run-a-disposable-docker-check) · [Propose and apply an edit](#propose-an-isolated-edit) |
+| Configure a project | [Defaults](#editable-defaults) · [Command trust](#executable-paths-and-command-approval) · [Skills](#managed-skills) |
+| Diagnose a failure | [Exit codes](#exit-codes-and-failure-records) · [Plan corrections](#when-a-build-step-is-wrong) |
+
 For a checkout you actively update on Linux or WSL, use `bash install.sh --link --replace` once. The installed `agentctl` command then uses that checkout. Restart an open dashboard after an update to load the current UI.
 
 Global directory option: `agentctl -C /path/to/project COMMAND`. The directory flag goes before the subcommand. The app finds the nearest ancestor with Glass project settings or managed-agent definitions, otherwise the Git root, otherwise the supplied directory.

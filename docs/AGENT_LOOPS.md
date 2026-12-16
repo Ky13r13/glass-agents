@@ -1,5 +1,7 @@
 # Portable managed agents and feedback loops
 
+[Scripted example](QUICKSTART.md) · [Team setup](TEAMS.md) · [Docker checks and isolated writers](SANDBOX_AND_MEMORY.md) · [All guides](README.md)
+
 Each project supplies named agents, typed project commands and bounded workflows. Glass routes peer tasks, results and messages between Claude SDK, Codex, OpenCode and local agents. Backtesting is an example configuration.
 
 ## Install once, attach to a project
