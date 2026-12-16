@@ -8,7 +8,7 @@ The first target is one bounded bug fix in a repository with a reliable test com
 
 Glass has a local controller, a CLI and dashboard, provider adapters, scoped roles, a read-only planner, command receipts and independent review. A swarm can compare alternative solutions in isolated Git worktrees. See [how a task runs](ARCHITECTURE.md).
 
-The next gap is turning a plan into independently checkable steps. Today, a local failure can cause another whole worker turn. Keep the parts that remain valid, identify the failed assumption and stop when another retry would repeat the same work.
+Isolated proposals can execute a dependency graph with bounded retries. The next integration challenge is combining independently produced patches and checking their interactions before applying anything.
 
 ## Delivery sequence
 
@@ -46,15 +46,17 @@ Use the [CSV walkthrough](REFERENCE.md#link-acceptance-criteria-to-evidence) to 
 
 **Exit test.** The [CSV workflow](../tests/test_criteria_flow.py) separates comma handling from embedded quotes. A favorable review cannot hide a failing command or zero passing tests. The handoff lists unresolved criteria, citations, check IDs and human decisions. [Dashboard tests](../tests/test_dashboard_criteria.py) exercise the evidence links. [History tests](../tests/test_criterion_memory.py) cover isolation and retention.
 
-### 4. Make plans executable and revisions bounded — next
+### 4. Make plans executable and revisions bounded — implemented for isolated proposals
+
+[Executable plans](REFERENCE.md#execute-a-plan) accept an operator graph or derive one from check manifests. The [runner](../agentctl/execution_plan.py) schedules two independent controller checks at a time and one exclusive writer. [Tests](../tests/test_execution_plan.py) cover rejected graphs, independent work, failed candidates, budgets and combined checks. The dashboard displays the saved graph. Extending this to ordinary managed planner output and interrupted-plan continuation remains open.
 
 Represent steps with stable IDs, prerequisites, a responsible role, read and write scopes, expected outputs and criterion IDs. Validate the graph before dispatch. Start with one writer and parallel readers. Preserve completed independent steps when a later assumption fails. Stop repeated revisions that produce the same failure against unchanged files.
 
-Structured workflows already stop after two reviews with the same evidence gaps and check outcomes on unchanged source. [Retry tests](../tests/test_revision_evidence.py) cover changed inputs and compact failure summaries. Extend this to individual plan steps.
+Structured workflows already stop after two reviews with the same evidence gaps and check outcomes on unchanged source. [Retry tests](../tests/test_revision_evidence.py) cover changed inputs and compact failure summaries. Isolated plan steps also stop on repeated failed candidate bytes.
 
 **Disposable checks implemented.** An approved controller check can run in a fresh [local Docker sandbox](SANDBOX_AND_MEMORY.md). [Offline tests](../tests/test_sandbox.py) cover approval, staging, receipt validation and recovery. [Linux Docker tests](../tests/test_sandbox_docker.py) exercise real isolation, timeout, cancellation and expiry.
 
-**Isolated proposals implemented for existing files.** The [proposal workflow](SANDBOX_AND_MEMORY.md#isolated-writers) gives a local model one tool-free request and a Docker writer a bounded list of literal edits. Glass constructs and checks the patch independently. [Proposal tests](../tests/test_proposals.py) cover unchanged working files until approval, stale inputs, revoked permissions and failed rechecks. Integrate this path with executable plan steps before coordinating multiple writers.
+**Isolated proposals implemented for existing files.** The [proposal workflow](SANDBOX_AND_MEMORY.md#isolated-writers) uses one tool-free request per writer attempt and gives a Docker writer a bounded list of literal edits. Glass constructs and checks the patch independently. [Proposal tests](../tests/test_proposals.py) cover unchanged working files until approval, stale inputs, revoked permissions and failed rechecks. Executable steps use the same proposal and approval boundary.
 
 **Exit test.** Reject a cycle or a scope expansion before any provider call. When one fixture fails, unrelated completed steps remain valid, dependent steps wait, and the controller stops at the configured retry limit with a concrete blocker.
 

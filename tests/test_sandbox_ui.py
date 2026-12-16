@@ -57,13 +57,21 @@ class Element {
   text() { return [this.textContent, ...this.children.map(n => n instanceof Element ? n.text() : n)].join(' '); }
 }
 const field = id => fields[id] ??= new Element();
-const document = {getElementById: field, createElement: () => new Element(),
+const document = {getElementById: field, createElement: () => new Element(), createElementNS: () => new Element(),
   querySelector: () => ({}), querySelectorAll: () => [], addEventListener: noop};
 class Observer { observe() {} }
 const ctx = vm.createContext({document, MutationObserver: Observer, ResizeObserver: Observer,
   matchMedia: () => ({}), addEventListener: noop, agentPortrait: noop, brandPortrait: noop, attachDropletPull: noop,
   requestAnimationFrame: noop, setTimeout: noop, setInterval: noop, fetch: () => new Promise(noop)});
 for (const file of ['app.js', 'management.js']) vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
+ctx.renderPlan({goal:'Repair value', status:'blocked', reason:'Attempt limit reached', checks:[],
+  steps:[{id:'fix', level:1, needs:[], role:'worker', write:['a.py'], goal:'Change <value>',
+    criteria:['AC'], status:'blocked', attempts:[[{id:'receipt123', tool:'verify', status:'failed'}],[]]},
+    {id:'inspect', level:2, needs:['fix'], role:'controller', write:[], goal:'Inspect it',
+    criteria:['AC'], status:'waiting', attempts:[]}]});
+for (const text of ['Change <value>', 'After fix', 'Attempt limit reached', 'receipt123', 'Combined checks']) {
+  assert.ok(field('plan-graph').text().includes(text), text);
+}
 const image = 'sha256:' + 'a'.repeat(64), backend = 'docker';
 const csv = {backend, image, files:['src/export.py'], timeout_seconds:30};
 const plan = {required_checks:['lint', 'csv', 'csv'], check_sandboxes:{csv}, sandbox_limits:'1 CPU'};

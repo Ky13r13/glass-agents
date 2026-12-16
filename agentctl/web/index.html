@@ -23,6 +23,7 @@
   <nav class="nav" aria-label="Main navigation">
     <button class="nav-button active" data-view="agents" aria-current="page">Agents <span class="nav-count" id="agent-count">0</span></button>
     <button class="nav-button" data-view="teams">Teams</button>
+    <button class="nav-button" data-view="plans">Plans</button>
     <button class="nav-button" data-view="connections">Connections</button>
     <button class="nav-button" data-view="history">History</button>
     <button class="nav-button" data-view="docs">Docs</button>
@@ -196,6 +197,12 @@
     </form>
   </section>
   <section id="view-connections" class="view" hidden><h1 class="page-title">Connections</h1><div id="connections-content"></div></section>
+  <section id="view-plans" class="view" hidden>
+    <div class="plan-head"><h1 class="page-title">Execution plans</h1>
+      <select id="plan-picker" aria-label="Recent plans" hidden></select>
+    </div>
+    <div id="plan-graph" class="panel" aria-label="Task dependencies"></div>
+  </section>
   <section id="view-history" class="view" hidden><h1 class="page-title">History</h1>
     <button type="button" class="button secondary" id="retention-open">Manage logs</button>
     <div id="history-content" class="panel"></div>

@@ -44,12 +44,12 @@ The [Docker suite](../tests/test_sandbox_docker.py) checks host-only markers, di
 
 ## Isolated writers
 
-Use [`agentctl agents propose`](REFERENCE.md#propose-an-isolated-edit) for a bounded change to existing source files. The proposal path takes the worker's instructions and write scope from a single or feedback workflow. It does not run the workflow's provider, planner, reviewer, peers, MCP servers or agent tools. Ordinary `agents run` jobs keep their existing behavior.
+Use [`agentctl agents propose`](REFERENCE.md#propose-an-isolated-edit) for a bounded change to existing source files. The proposal path takes the worker's instructions and write scope from a single or feedback workflow. It does not run the workflow's provider, planner, reviewer, peers, MCP servers or agent tools. An [executable plan](REFERENCE.md#execute-a-plan) can narrow source input to a step, retry a failed candidate within limits and check the combined patch. The model receives applicable guidance and a bounded account of the prior failed edit when retrying. Ordinary `agents run` jobs keep their existing behavior.
 
 | Stage | Execution boundary | Evidence |
 | --- | --- | --- |
 | Preview | Host reads configuration, instructions and scanned source. No model or Docker process. | Model destination, first check's file list, proposed write scope and verification targets. |
-| Suggest | The host sends a single request to the configured loopback Ollama service. No model tools are available. | Ordered literal edits and provider-reported usage. |
+| Suggest | The host sends one request per writer attempt to the configured loopback Ollama service. No model tools are available. | Ordered literal edits and provider-reported usage. |
 | Write | A fixed interpreter applies those edits in the first check's approved image. Only existing files explicitly named by the operator and covered by the worker scope are writable through this protocol. | Changed text from a disposable container. |
 | Validate | Glass separately reconstructs the changes, compares complete file contents, generates the patch and checks it with Git. Each approved check gets a fresh container with the candidate versions of the files in its own manifest. | Patch, input hashes, exit results and requested check criteria. |
 | Apply | An explicit approval digest selects a saved proposal. Glass verifies the baseline, patch, command approvals and receipts, then repeats verification in fresh containers. Only a successful recheck allows Git to update the working tree. | Application record and fresh receipts. The index is left alone. |

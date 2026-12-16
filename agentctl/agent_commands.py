@@ -22,10 +22,11 @@ def add_commands(sub):
     propose.add_argument("goal")
     propose.add_argument("--write", action="append", required=True, metavar="FILE",
                          help="One existing file the worker may edit. Repeat for more files.")
-    propose.add_argument("--model", required=True, help="Installed Ollama model for a single tool-free edit request.")
+    propose.add_argument("--model", required=True, help="Installed Ollama model for tool-free edit requests.")
     propose.add_argument("--workflow", default="default")
     propose.add_argument("--config")
     propose.add_argument("--criteria", metavar="FILE", help="Optional check-only criteria for the candidate.")
+    propose.add_argument("--plan", metavar="auto|FILE", help="Execute a dependency graph tied to --criteria.")
     propose.add_argument("--prepare-only", action="store_true", help="Preview inputs without starting Docker or a model.")
     integrate = commands.add_parser("apply-proposal", allow_abbrev=False,
                                     help="Recheck and apply one explicitly approved proposal to the working tree.")

@@ -68,6 +68,7 @@ function setView(view) {
   }
   if (openingDocs) window.scrollTo(0, 0);
   if (state) { renderConnections(true); renderHistory(); }
+  if (view === 'plans') refreshPlans();
 }
 function renderSetupCard() {
   $('setup-card').hidden = !state || state.demo || state.managed.configured || currentView !== 'agents';
@@ -1066,6 +1067,108 @@ function renderConnections(force = false) {
   }
   root.append(storage, node('p', 'info-caption page-note', 'Log in with each CLI in your terminal first; agentctl reuses that authentication and never asks for API keys. Project: ' + state.root));
 }
+let plansKey = '', loadingPlans = false;
+async function refreshPlans() {
+  if (loadingPlans) return;
+  loadingPlans = true;
+  try {
+    const plans = await api('/api/plans');
+    const picker = $('plan-picker');
+    const active = plans.find(p => p.id === picker.value) || plans[0];
+    const key = JSON.stringify([plans, active?.id]);
+    if (key === plansKey) return;
+    plansKey = key;
+    picker.hidden = !plans.length;
+    picker.replaceChildren(...plans.map(p => {
+      const option = node('option', '', p.id + ' · ' + clip(p.goal, 45));
+      option.value = p.id; return option;
+    }));
+    if (active) picker.value = active.id;
+    renderPlan(active);
+  } catch (error) {
+    plansKey = '';
+    $('plan-graph').textContent = 'Unable to load plans. ' + error.message;
+  } finally { loadingPlans = false; }
+}
+$('plan-picker').addEventListener('change', refreshPlans);
+
+function renderPlan(plan) {
+  const root = $('plan-graph');
+  root.replaceChildren();
+  if (!plan) {
+    root.append(node('h2', '', 'No execution plans yet'),
+      node('p', 'muted', 'Run an isolated proposal with --plan auto and --criteria from your project terminal. Previews stay in the terminal.'));
+    return;
+  }
+  const passed = plan.steps.filter(s => s.status === 'passed').length;
+  const retries = plan.steps.reduce((n,s) => n + Math.max(0, s.attempts.length - 1), 0);
+  const title = node('div', 'plan-head');
+  title.append(node('h2', '', plan.goal), badge(plan.status));
+  root.append(title, node('p', 'muted', passed + ' of ' + plan.steps.length +
+    (plan.steps.length === 1 ? ' step passed · ' : ' steps passed · ') +
+    retries + (retries === 1 ? ' retry' : ' retries') + ' · Last recorded state'));
+  const hint = plan.reason || ({proposed:'Review candidate.patch and the final checks before approving in the terminal.',
+    applied:'Patch applied to the working tree.', checking:'Checking the combined change in fresh containers.'})[plan.status];
+  if (hint) root.append(node('p', 'plan-note', hint));
+  const graph = node('div', 'plan-lanes');
+  const cards = new Map(), levels = new Map();
+  const edges = svg('svg', {'aria-hidden':'true'});
+  graph.append(edges);
+  function checkLine(c) {
+    const line = node('div', 'plan-check', c.tool + ' · command ' + c.status + ' · ' + c.id);
+    for (const gap of c.gaps || []) line.append(node('div', 'plan-gap', gap));
+    return line;
+  }
+  const parents = new Set(plan.steps.flatMap(s => s.needs));
+  const final = {id:'Combined checks', goal:'Verify the full patch', role:'controller', write:[],
+    level:1+Math.max(...plan.steps.map(s => s.level)), criteria:['all criteria'],
+    needs:plan.steps.filter(s => !parents.has(s.id)).map(s => s.id),
+    status:plan.checks.length ? (plan.status === 'checks_failed' ? 'failed' : 'passed') :
+      plan.status === 'checking' ? 'running' : 'waiting',
+    attempts:plan.checks.length ? [plan.checks] : []};
+  const steps = [...plan.steps, final];
+  for (const step of steps) {
+    if (!levels.has(step.level)) {
+      const lane = node('div', 'plan-lane');
+      graph.append(lane); levels.set(step.level, lane);
+    }
+    const card = node('article', 'plan-card');
+    const heading = node('div', 'plan-head');
+    heading.append(node('strong', '', step.id), badge(step.status));
+    card.append(heading, node('p', '', step.goal), node('div', 'muted', step.role + ' · ' + step.criteria.join(', ')));
+    if (step.needs.length) card.append(node('div', 'muted', 'After ' + step.needs.join(', ')));
+    const detail = node('details');
+    detail.append(node('summary', '', 'Evidence · ' + step.attempts.length + (step.attempts.length === 1 ? ' attempt' : ' attempts')),
+      node('div', '', step.write.length ? 'May edit ' + step.write.join(', ') : 'Read-only check'));
+    step.attempts.forEach((attempt,i) => {
+      detail.append(node('strong', '', 'Attempt ' + (i+1)), ...attempt.map(checkLine));
+      if (!attempt.length) detail.append(node('div', 'muted', 'No check receipt recorded.'));
+    });
+    card.append(detail); cards.set(step.id, card); levels.get(step.level).append(card);
+  }
+  const scroll = node('div', 'plan-scroll');
+  scroll.append(graph); root.append(scroll);
+  if (plan.checks.length) root.append(node('h3', '', 'Combined checks'), ...plan.checks.map(checkLine));
+  if (plan.status === 'applied' || plan.status === 'proposed') {
+    root.append(node('p', 'muted', '.agentctl/proposals/' + plan.id + '/'));
+  }
+  function connect() {
+    if (!graph.isConnected) return;
+    edges.replaceChildren();
+    const area = graph.getBoundingClientRect();
+    for (const step of steps) for (const key of step.needs) {
+      if (!cards.has(key)) continue;
+      const a = cards.get(key).getBoundingClientRect(), b = cards.get(step.id).getBoundingClientRect();
+      const x = a.right-area.left, y = a.top-area.top+a.height/2, u = b.left-area.left, v = b.top-area.top+b.height/2;
+      const mid = (x+u)/2;
+      edges.append(svg('path', {d:'M'+x+' '+y+' C'+mid+' '+y+' '+mid+' '+v+' '+u+' '+v+
+        ' m-6 -4 l6 4 -6 4'}));
+    }
+  }
+  graph.addEventListener('toggle', connect, true);
+  requestAnimationFrame(connect);
+}
+
 function renderHistory() {
   if (currentView !== 'history') return;
   $('retention-open').disabled = state.demo;
@@ -1146,6 +1249,7 @@ async function refresh() {
       workflow.value = previous; workflowKey = nextWorkflowKey;
     }
     renderList(); renderDetail(); renderConnections(); renderHistory(); await loadEvents();
+    if (currentView === 'plans') await refreshPlans();
   } catch (error) {
     $('server-state').textContent = 'Disconnected'; $('server-dot').classList.add('down');
     if (!state) toast(error.message);

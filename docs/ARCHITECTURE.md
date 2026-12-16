@@ -145,6 +145,12 @@ flowchart TD
 
 Each required check runs in another container against the candidate contents selected by that check's manifest. Proposal receipts stay separate from checkout readiness. Applying requires a second exclusive command, explicit approval, unchanged inputs and fresh checks. See [what each stage can access](SANDBOX_AND_MEMORY.md#isolated-writers).
 
+### Executing a dependency graph
+
+[execution_plan.py](../agentctl/execution_plan.py) compiles [explicit steps or an automatic plan](REFERENCE.md#execute-a-plan) before the first container or model call. It validates scopes, dependencies and call budgets. Two ready, read-only controller checks can run together with distinct receipt directories. Writers run alone. A writer sees the selected source with previously accepted step changes overlaid. The Docker writer and host validator replay the accumulated edits from the original snapshot. A failed attempt never joins that accumulated change.
+
+Successful steps retain their history. A blocked step leaves its descendants waiting. Once every step passes, the ordinary proposal path verifies all required checks again. The dashboard displays saved progress and receipt IDs. Only the digest of the full proposal authorizes a separate application attempt.
+
 ## When writers can run in parallel
 
 [SwarmRuntime](../agentctl/swarm.py) gives each candidate a separate [Git worktree](../agentctl/worktree.py) based on the starting working tree. Each candidate has its own files, tools and check results. The swarm shares time and reported-cost limits across candidates and asks critics to rank the eligible results. It keeps the original project locked during the run.

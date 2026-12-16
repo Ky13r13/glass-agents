@@ -43,4 +43,4 @@ jobs:
       - name: Isolated writer and proposal approval
         env:
           PYTHONPATH: tests
-        run: python -m unittest -v test_proposal_patch test_proposal_model test_writer_sandbox test_proposals
+        run: python -m unittest -v test_proposal_patch test_proposal_model test_writer_sandbox test_proposals test_execution_plan

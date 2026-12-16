@@ -34,6 +34,8 @@ This opens a temporary workspace with two simulated tasks. Select one under **Ru
 
 **Want to review a patch before it touches your source?** [Isolated proposals](docs/REFERENCE.md#propose-an-isolated-edit) use a tool-free Ollama request and disposable Docker containers. Applying a change requires separate approval and fresh checks.
 
+**Working through several steps?** [Run an executable plan](docs/REFERENCE.md#execute-a-plan) with `--plan auto` or a JSON file. Open **Plans** to see dependencies, bounded retries and check evidence. Glass tests the combined patch before offering it for approval.
+
 ## Where to go next
 
 | I want to… | Open |
