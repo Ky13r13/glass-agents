@@ -111,7 +111,7 @@ def read_mail(folder, recipient=None):
 
 class AgentRuntime:
     def __init__(self, root, cfg, folder, config, workflow, goal, context="", stop=None, emit=None, driver=None,
-                 spec=None, parent=None):
+                 spec=None, parent=None, journal=None):
         self.root = Path(root).resolve()
         self.cfg, self.folder, self.config = cfg, Path(folder), config
         self.workflow_name, self.workflow, self.goal = workflow, spec or config["workflows"][workflow], goal
@@ -127,6 +127,9 @@ class AgentRuntime:
         self.stop = stop or threading.Event()
         self.callback, self.driver = emit, driver
         self.deadline = time.monotonic() + self.workflow["timeout_seconds"]
+        self.journal = journal
+        if journal:
+            self.deadline = time.monotonic() + journal.remaining()
         self.event_guard = threading.RLock()
         self.action_guard = ActionGuard()
         self.operator_access = None
@@ -137,6 +140,8 @@ class AgentRuntime:
                       "iteration": 0, "agent_calls": 0, "tool_calls": 0, "reported_cost_usd": 0.0, "cost_reports": 0,
                       "cost_coverage": "reported SDK calls only", "usage": {}, "history": [],
                       "tool_results": {}, "agent_activity": {}, "integrity_failure": False}
+        if journal and journal.data["state"]:
+            self.state = journal.data["state"]
         self.save()
 
     def save(self):
@@ -344,7 +349,7 @@ class AgentRuntime:
         finally:
             self.save()
 
-    async def project_tool(self, actor, name, args, reserved=False):
+    async def project_tool(self, actor, name, args, reserved=False, *, on_receipt=None):
         if not reserved:
             self.reserve_tool()
         if name not in self.config["tools"] or (actor != "controller" and name not in self.agent_spec(actor)["project_tools"]):
@@ -405,8 +410,14 @@ class AgentRuntime:
                         "argv": clean(argv), "exit_code": rc, "result": clean(result), "error": error,
                         "fingerprint": after["fingerprint"], "source_changed_during_check": before["fingerprint"] != after["fingerprint"],
                         "folder": str(folder)}
+            if self.journal and actor == "controller":
+                from .recovery import source_stamp
+                evidence["source_stamp"] = source_stamp(after)
+                evidence["source_changed_during_check"] = evidence["source_stamp"] != source_stamp(before)
             write_json(folder / "result.json", evidence)
             self.state["tool_results"][ident] = evidence
+            if on_receipt:
+                on_receipt(ident, after)
             self.emit("project_tool.completed", actor, **{k: v for k, v in evidence.items() if k != "actor"})
             self.save()
             self.budget()
@@ -598,26 +609,56 @@ class AgentRuntime:
         return ""
 
     async def run(self):
-        feedback = "Initial iteration. Inspect the project and complete the operator's goal."
-        outcome, error = "limit_reached", None
-        self.emit("loop.started", workflow=self.workflow_name, goal=self.goal, agents=list(self.config["agents"]))
+        # A phase names the NEXT action. Persist its inputs before dispatch, then
+        # keep it in flight until all its effects and receipts are accounted for.
+        phase = self.journal.data["phase"] if self.journal else "prepare"
+        cursor = self.journal.data["cursor"].copy() if self.journal else {}
+
+        def advance(next_phase, observed=None):
+            nonlocal phase
+            phase = next_phase
+            if self.journal:
+                self.journal.ready(phase, self.state, cursor, observed or snapshot(self.root, self.cfg))
+
+        worker = self.workflow["worker"]
+        reviewer = self.workflow["reviewer"]
+        tools = self.workflow["required_checks"]
+
+        def record_check(ident, observed):
+            cursor["checks"].append(ident)
+            advance("check" if len(cursor["checks"]) < len(tools) else "review", observed)
+
+        error = None
         try:
-            prerequisites = await self.prepare_build()
-            review_baseline = {"files": snapshot(self.root, self.cfg)["files"]}
-            contract_failure = None
-            for iteration in steps(self.workflow["max_iterations"]):
+            while phase != "finish":
                 self.budget()
-                self.state["iteration"] = iteration
-                self.emit("iteration.started", iteration=iteration, feedback=feedback)
-                worker = self.workflow["worker"]
-                result = await build(self, worker, feedback + prerequisites)
-                self.budget()
-                checks = []
-                for tool in self.workflow["required_checks"]:
-                    checks.append(await self.project_tool("controller", tool, {}))
-                required_ids = [c["call_id"] for c in checks]
+                if self.journal:
+                    self.journal.dispatch(phase)
+                if phase == "prepare":
+                    self.emit("loop.started", workflow=self.workflow_name, goal=self.goal, agents=list(self.config["agents"]))
+                    prerequisites = await self.prepare_build()
+                    baseline = snapshot(self.root, self.cfg)
+                    cursor.update(prerequisites=prerequisites, baseline={"files": baseline["files"]},
+                                  feedback="Initial iteration. Inspect the project and complete the operator's goal.")
+                    advance("worker", baseline)
+                    continue
+                if phase == "worker":
+                    self.state["iteration"] += 1
+                    self.emit("iteration.started", iteration=self.state["iteration"], feedback=cursor["feedback"])
+                    cursor["result"] = await build(self, worker, cursor["feedback"] + cursor["prerequisites"])
+                    cursor["checks"] = []
+                    advance("check" if tools else "review")
+                    continue
+                required_ids = cursor["checks"]
+                if phase == "check":
+                    await self.project_tool("controller", tools[len(required_ids)], {}, on_receipt=record_check)
+                    continue
+                if phase != "review":
+                    raise UserError("Unknown feedback phase.")
+                iteration, result = self.state["iteration"], cursor["result"]
+                checks = [self.state["tool_results"][ident] for ident in required_ids]
                 observed = snapshot(self.root, self.cfg)
-                changes = changed_since(review_baseline, {"files": observed["files"]})
+                changes = changed_since(cursor["baseline"], {"files": observed["files"]})
                 payload = {"iteration": iteration,
                            "observed_paths_since_start": {kind: changes[kind][:20] for kind in ("added", "changed", "removed")},
                            "controller_evidence": iteration_evidence(self, result, required_ids, observed),
@@ -626,9 +667,9 @@ class AgentRuntime:
                                {"call_id": c["call_id"], "tool": c["tool"], "status": c["status"],
                                 "output_preview": json.dumps(c["error"] or c["result"], ensure_ascii=False)[:800]}
                                for c in list(self.state["tool_results"].values())[-10:]]}
-                if prerequisites:
-                    payload["prerequisite_findings"] = prerequisites.strip()
-                review = await self.call_agent(self.workflow["reviewer"], json.dumps(clean(payload))[:23000], reviewer=True)
+                if cursor["prerequisites"]:
+                    payload["prerequisite_findings"] = cursor["prerequisites"].strip()
+                review = await self.call_agent(reviewer, json.dumps(clean(payload))[:23000], reviewer=True)
                 self.budget()
                 current = snapshot(self.root, self.cfg)
                 checks_pass = all(c["status"] == "passed" and c["fingerprint"] == current["fingerprint"] and not c["source_changed_during_check"] for c in checks)
@@ -637,30 +678,38 @@ class AgentRuntime:
                          "required_checks": required_ids, "checks_pass": checks_pass,
                          "accepted": accepted, "evidence": iteration_evidence(self, result, required_ids, current)}
                 self.state["history"].append(entry)
-                self.emit("review.decision", self.workflow["reviewer"], **entry)
-                self.save()
                 if self.state["integrity_failure"]:
                     raise UserError(self.state.get("integrity_error") or "Source-scope integrity check failed.")
-                if accepted:
-                    outcome = "accepted"
-                    break
-                if review["decision"] == "reject":
-                    outcome = "rejected"
-                    break
+                if accepted or review["decision"] == "reject":
+                    cursor["outcome"] = "accepted" if accepted else "rejected"
+                    # A broken launcher pipe cannot invalidate a durable decision.
+                    advance("finish", current)
+                self.emit("review.decision", reviewer, **entry)
+                self.save()
+                if phase == "finish":
+                    continue
                 # A revision cannot repair an inaccessible controller handoff.
                 # Allow one retry and stop only if the same workspace is stuck.
                 denied = (re.search(r"peer-task|role contract|review contract|managed contract",
                                     review["feedback"], re.I)
                           and re.search(r"denied|inaccessible|cannot (?:read|access)|unable to (?:read|access)",
                                         review["feedback"], re.I))
-                if denied and contract_failure == current["fingerprint"]:
+                if denied and cursor.get("contract_failure") == current["fingerprint"]:
                     raise PlanBlocked("Two reviews reported inaccessible Glass instructions with no scanned "
                                       "source changes between them. Last review: " + review["feedback"][:500])
-                contract_failure = current["fingerprint"] if denied else None
+                cursor["contract_failure"] = current["fingerprint"] if denied else None
                 feedback = ("Revise the prior result in response to this review:\n" + review["feedback"] +
                             "\nRequired check evidence:\n" + json.dumps(clean(checks))[:12000])
-                send_mail(self.folder, self.config["agents"], self.workflow["reviewer"], worker, feedback[:8000])
+                send_mail(self.folder, self.config["agents"], reviewer, worker, feedback[:8000])
                 self.emit("revision.requested", worker, iteration=iteration, feedback=feedback)
+                if iteration == self.workflow["max_iterations"]:
+                    cursor["outcome"] = "limit_reached"
+                    advance("finish", current)
+                else:
+                    cursor.update(feedback=feedback, checks=[])
+                    cursor.pop("result")
+                    advance("worker", current)
+            outcome = cursor["outcome"]
         except PlanBlocked as exc:
             outcome, error = "blocked", str(exc)
         except (BudgetReached, asyncio.TimeoutError) as exc:

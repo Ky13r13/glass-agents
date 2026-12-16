@@ -27,6 +27,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `run [ID]` | Execute a prepared, unchanged packet. Defaults to the latest operator task, skipping internal peer turns. |
 | `status [ID] [--json]` | List runs or inspect one run and its current evidence. |
 | `readiness ID [--json]` | Compare the final feedback review and its required check receipts with the current checkout. |
+| `recover ID [--json] [--continue]` | Preview the next safe step of an interrupted feedback run. Only `--continue` starts work. |
 | `checkpoint --note TEXT --next TEXT` | Save current source state and next action. |
 | `resume [FOLLOWUP]` | Build a fresh continuation from the saved handoff. |
 | `verify ID -- COMMAND ARG...` | Run a check directly, without a shell; persist evidence. |
@@ -43,6 +44,23 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 Feedback reviewers and swarm critics assess maintainability alongside correctness. They check the normal entry point, unnecessary indirection, and test discovery and regression coverage. Reviewers can request revision after passing checks.
 
 `codex-local` is experimental and read-only. The `local` backend is a read-only analyst. Within a managed workflow it can request actions from Glass through structured responses. Select a new `start` task to move from an earlier read-only continuation to an editing task.
+
+## Recover an interrupted feedback run
+
+Run `agentctl recover RUN_ID` first. Find the ID with `agentctl status`. In the dashboard, open the run and select **Results → Preview recovery**. A preview only inspects local state.
+
+| Preview | Next action |
+| --- | --- |
+| Ready | Check the pending action. Run `agentctl recover RUN_ID --continue` to continue that operation. This can call models, run approved commands and write files. |
+| Busy | Wait for the current launcher or controller to finish. |
+| Effect unknown | Inspect the checkout, external effects and run logs. Glass cannot tell if the action finished and refuses to repeat it. |
+| Changed inputs, permissions, missing evidence or exhausted budget | Inspect the reported blocker. If a fresh task is needed, reconcile existing work first. |
+
+The same ID, original source baseline, workflow, call counts, reported spend and deadline carry across attempts. Time offline counts against the deadline. A saved final decision can still produce the handoff without additional calls. A completed check is reused only with its matching result, command definition and source. Check results can include failures.
+
+Recovery covers journaled, single-checkout feedback workflows. Live dashboard access grants cannot be reconstructed for further agent or tool calls. Older runs, single agents, swarms, cancellations and terminal failures are ineligible. No automatic restart runs in the background. `resume` creates a separate run with a fresh budget.
+
+Use `--json` for automation. A preview returns `run_id`, `recoverable`, `phase`, `action` and `reasons`, with the attempt, elapsed time and remaining budget when available. The preview exits 0 when eligible, 1 when blocked and 2 on a command error. With `--continue`, the output and exit status describe the continued run. An unsafe continuation exits 2 before dispatch.
 
 ## Readiness for human review
 

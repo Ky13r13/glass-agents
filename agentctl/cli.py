@@ -47,6 +47,10 @@ def parser():
     res.add_argument("followup", nargs="?", default="Continue the next unfinished action in the handoff; if the task is complete, report that.")
     res.add_argument("--run", dest="run_id")
     add_run_flags(res, resume=True)
+    recover = sub.add_parser("recover", allow_abbrev=False, help="Preview an interrupted feedback run or continue at its next safe step.")
+    recover.add_argument("id", help="Original feedback run ID.")
+    recover.add_argument("--continue", dest="proceed", action="store_true", help="Continue this operation with its remaining budget.")
+    recover.add_argument("--json", action="store_true", help="Print the preview or continued run as JSON.")
     run = sub.add_parser("run", help="Execute a previously prepared, unchanged context packet.")
     run.add_argument("id", nargs="?")
     status = sub.add_parser("status", help="List runs, or inspect a specific run and its evidence.")
@@ -211,6 +215,25 @@ def dispatch(args):
     if not (cmd in {"start", "context"} and args.backend == "claude-sdk"):
         require_init(root)
     store = Store(root)
+    if cmd == "recover":
+        from .recovery import continue_run, preview
+        if args.proceed:
+            record = continue_run(root, cfg, args.id, quiet=args.json)
+            print_json(record) if args.json else print_run(record)
+            return 0 if run_succeeded(record) else 1
+        report = preview(root, cfg, store.get(args.id))
+        if args.json:
+            print_json(report)
+        else:
+            status = "Ready" if report["recoverable"] else "Blocked"
+            print(safe_terminal(f"{status} · {report['action']}"))
+            for reason in report["reasons"]:
+                print(safe_terminal(reason))
+            if report["recoverable"]:
+                remaining = report["remaining"]
+                print(f"Attempt {report['attempt']} · {remaining['seconds']} seconds left")
+                print(safe_terminal(f"Continue with agentctl recover {args.id} --continue"))
+        return 0 if report["recoverable"] else 1
     if cmd == "readiness":
         from .readiness import assess, format_report
         record = store.get(args.id)

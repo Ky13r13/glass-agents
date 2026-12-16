@@ -78,6 +78,16 @@ The dashboard holds a project controller lock and takes the operation lock while
 - [native_peer.py](../agentctl/native_peer.py) delivers hosted Codex and OpenCode roles inline. Experimental `codex-local` receives a role file reference to preserve its small packet allowance. Direct Ollama uses a bounded packet and has no direct shell or file tools.
 - A role can ask Glass to invoke an assigned peer. With automatic transport a writable Codex caller exits before Glass runs its peer, keeping the caller from editing during the peer's snapshot. Explicit MCP can keep the session live. [tool_broker.py](../agentctl/tool_broker.py) and [mcp_bridge.py](../agentctl/mcp_bridge.py) route native tool calls. [claude_bridge.py](../agentctl/claude_bridge.py) exposes assigned SDK tools.
 
+#### Recover a feedback run
+
+The run ID identifies one operation across attempts. [recovery.py](../agentctl/recovery.py) stores the current boundary and transition history in the `feedback_journal` table of the project SQLite database. The worker writes this separately from the launcher's event stream. A partial pipe read cannot authorize a retry.
+
+1. The launcher holds `operation.lock` and stores a pending preparation step with the original deadline. The child holds `feedback.lock` while it runs. Other project operations check that second lock in case the launcher died first.
+2. Before planning, a worker turn, each required check or review, the controller records the action in flight. Nested peer calls and plan repairs are part of that action. Interruption inside it leaves the effect unknown.
+3. Once an action returns, the controller commits its state, next action and checkout digest together. The digest covers scanned source, additional observed files, protected configuration, branch and commit. Normal project scan exclusions still apply.
+4. An explicit [continuation](REFERENCE.md#recover-an-interrupted-feedback-run) rechecks the definition, command trust, guidance, source, receipts and limits under both locks. A new attempt number prevents a delayed child from starting the old attempt. The runner appends to the original logs and audits changes against the first snapshot.
+5. A saved final review needs only the handoff. If the launcher missed the decision or a receipt, the runner can restore it from the journal. Readiness still requires a fresh comparison with the checkout.
+
 ### 4. Decide what the result establishes
 
 | Signal | What it establishes |
@@ -116,7 +126,7 @@ Start with `agentctl status` and use the run ID to locate `.agentctl/runs/<id>/`
 
 | Question | Where to look |
 | --- | --- |
-| Was the job dispatched? | `.agentctl/dashboard-jobs.json` links dashboard jobs to run IDs. Interrupted jobs require an explicit retry. |
+| Was the job dispatched? | `.agentctl/dashboard-jobs.json` links dashboard jobs to run IDs. Check `agentctl recover RUN_ID` before retrying an interrupted feedback job. |
 | Which inputs and roles were selected? | `runs/<id>/PACKET.md`, `manifest.json` and, for managed runs, `agents-config.json` under `.agentctl/`. |
 | What did the process emit? | The run's `events.jsonl`, `stderr.log` and `answer.md`. The dashboard shows a bounded view of the logs. |
 | Why did the controller stop? | The run's `loop/state.json`, `loop/events.jsonl`, optional `loop/plan.md` and `loop/messages.jsonl`. |

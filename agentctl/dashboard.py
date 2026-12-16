@@ -105,7 +105,10 @@ class Dashboard:
                     if job.get("run_id"):
                         try:
                             rec = Store(self.root).get(job["run_id"])
-                            if rec["status"] == "running":
+                            if rec.get("workflow_type") == "feedback":
+                                # CLI recovery may own this same run. Only interrupt the dashboard job.
+                                job["error"] = "Dashboard stopped. Preview recovery in Results before retrying."
+                            elif rec["status"] == "running":
                                 rec.update(status="interrupted", finished=now(), error=job["error"])
                                 Store(self.root).save(rec)
                         except UserError:
@@ -449,11 +452,14 @@ class Dashboard:
             rec = records.get(job.get("run_id"), {})
             if rec:
                 visible_runs.add(rec["id"])
+                if (job["status"] == "interrupted" and rec.get("workflow_type") == "feedback"
+                        and rec["status"] in TERMINAL):
+                    job.update(status=rec["status"], finished=rec.get("finished"), error=rec.get("error"))
                 job["run"] = {k: rec.get(k) for k in ("id", "status", "pid", "usage", "reported_cost_usd", "elapsed_seconds",
                                                      "answer_excerpt", "commands_observed", "changes", "checks", "evidence", "manifest",
                                                      "error", "provider_error", "argv", "thread_id", "folder",
                                                      "agent_activity", "agent_sessions", "loop_outcome", "loop_iteration", "workflow_type",
-                                                     "lead", "reported_model")}
+                                                     "lead", "reported_model", "final_review", "attempt")}
                 job["run"]["agent_names"] = rec.get("agent_names", [])
                 job["sockets"] = process_connections(rec.get("pid")) if job["status"] in ACTIVE else []
         history = [{k: r.get(k) for k in ("id", "goal", "created", "backend", "status", "usage", "folder")}
@@ -587,6 +593,9 @@ class Dashboard:
                     actor = bounded_text(update.get("agent"), "Agent", 40)
                     scopes = write_scopes(update.get("scope"))
                     validate_agent_access(config, workflow, actor, scopes)
+                    if config["workflows"][workflow]["type"] == "feedback":
+                        from .recovery import Journal
+                        Journal.mark_access_change(self.root, job["run_id"])
                     access["scopes"][actor] = scopes
                     return {"message": "Write access updated for the agent’s next invocation."}
                 spec = config["workflows"][workflow]
@@ -646,6 +655,15 @@ class Dashboard:
             raise UserError("Choose a finished feedback workflow to check review readiness.")
         return assess(record, snapshot(self.root, self.cfg))
 
+    def recovery(self, ident):
+        from .recovery import preview
+
+        record = self.run_record(ident)
+        if (record.get("backend") != "claude-sdk" or record.get("workflow_type") != "feedback"
+                or record["status"] not in {"interrupted", "running"}):
+            raise UserError("Choose an interrupted or running managed feedback workflow to preview recovery.")
+        return preview(self.root, self.config(), record)
+
     def events(self, ident, offset=0):
         rec = self.run_record(ident)
         folder = Path(rec["folder"])
@@ -689,6 +707,16 @@ class Dashboard:
                     if not isinstance(event, dict):
                         raise ValueError()
                     value = event_summary(event)
+                    # Keep the graph tied to controller observations, never to answer prose.
+                    if "flow" in value and type(event.get("iteration")) is int:
+                        value["flow"]["iteration"] = event["iteration"]
+                    if event.get("type") == "agentctl.review.decision":
+                        checks = event.get("required_checks")
+                        if isinstance(checks, list):
+                            value["flow"]["check_count"] = len(checks)
+                        review = event.get("review")
+                        if isinstance(review, dict) and isinstance(review.get("feedback"), str):
+                            value["review_feedback"] = review["feedback"][:6000]
                     value["raw_type"] = event.get("type")
                     value["timestamp"] = event.get("timestamp") or event.get("time")
                     events.append(json.loads(redact(json.dumps(value))))
@@ -1060,6 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/retention": lambda: retention.summary(dashboard.root),
                     "/api/run-access": lambda: dashboard.run_access(ident),
                     "/api/readiness": lambda: dashboard.readiness(ident),
+                    "/api/recovery": lambda: dashboard.recovery(ident),
                     "/api/events": lambda: dashboard.events(ident, int(query.get("offset", ["0"])[0])),
                     "/api/artifact": lambda: {"text": dashboard.artifact(ident, query.get("name", [""])[0])},
                     "/api/inspect": lambda: report(inventory(dashboard.root, dashboard.config())),

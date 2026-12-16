@@ -166,7 +166,7 @@ def state_dir(root):
     if is_link(result):
         raise UserError(".agentctl must be a real directory, not a symlink.")
     for name in ("runs", "plans", "teams", "benchmarks", "state.sqlite3", "HANDOFF.md", "handoff.json", "config.toml", "operation.lock",
-                 "dashboard.lock", "dashboard-jobs.json", "dashboard-settings.json"):
+                 "feedback.lock", "dashboard.lock", "dashboard-jobs.json", "dashboard-settings.json"):
         if is_link(result / name):
             raise UserError(f"agentctl state must not contain symlinked storage: {name}")
     return result
@@ -309,6 +309,11 @@ def lock(path):
                 raise
             raise UserError(f"Could not lock {path}. Check permissions and other running operations.") from exc
         try:
+            # A feedback worker may outlive the launcher that owned operation.lock.
+            # Probe while holding the project lock so another writer cannot enter.
+            if path.name == "operation.lock" and path.with_name("feedback.lock").exists():
+                with lock(path.with_name("feedback.lock")):
+                    pass
             yield
         finally:
             if os.name == "nt":
@@ -334,6 +339,9 @@ class Store:
                 db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, created TEXT NOT NULL, data TEXT NOT NULL)")
                 # Scan newest first without sorting every run's large snapshot JSON.
                 db.execute("CREATE INDEX IF NOT EXISTS runs_created ON runs(created)")
+                db.execute("CREATE TABLE IF NOT EXISTS feedback_journal "
+                           "(id TEXT PRIMARY KEY, attempt INTEGER NOT NULL, data TEXT NOT NULL, "
+                           "access_changed INTEGER NOT NULL DEFAULT 0)")
 
     @contextlib.contextmanager
     def connect(self):
@@ -352,6 +360,7 @@ class Store:
 
     def delete(self, run_id):
         with self.connect() as db:
+            db.execute("DELETE FROM feedback_journal WHERE id=?", (run_id,))
             db.execute("DELETE FROM runs WHERE id=?", (run_id,))
 
     def ids(self):

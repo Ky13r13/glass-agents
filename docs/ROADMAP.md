@@ -14,7 +14,7 @@ The main gap is preserving the operator's intent and evidence across attempts. A
 
 The milestones below are ordered by dependency. Each exit test is a condition for moving on, not a claim about live provider performance.
 
-### 1. Preserve the brief and make the handoff inspectable — implemented in this branch
+### 1. Preserve the brief and make the handoff inspectable — implemented
 
 - Keep the operator task separate from internal provider turns. Implicit checkpoints, prepared execution and the fallback for a missing handoff select the latest operator task.
 - Carry the objective and validated brief into a CLI continuation of the same unchanged workflow. Keep restricted one-off assignments narrow and recheck command trust.
@@ -25,9 +25,9 @@ The milestones below are ordered by dependency. Each exit test is a condition fo
 
 **Remaining limitation.** The controller can prove which checks ran. It cannot yet show that each sentence in a free-text acceptance condition has adequate coverage. A continuation starts a new run and receives a new budget.
 
-### 2. Recover interrupted work without repeating side effects — next
+### 2. Recover interrupted work without repeating side effects — implemented for feedback runs
 
-Start with the single-checkout feedback controller. Introduce an operation ID shared by attempts and a journal of durable transitions alongside the existing run records. Keep the latest safe boundary, approved definition digest, source snapshot, pending action, elapsed time and remaining limits.
+Use [`agentctl recover RUN_ID`](REFERENCE.md#recover-an-interrupted-feedback-run) or **Results → Preview recovery**. The single-checkout feedback controller uses the original run ID across attempts. Its [journal](ARCHITECTURE.md#recover-a-feedback-run) keeps the latest safe boundary, definition digest, checkout digest, pending action, elapsed time and remaining limits.
 
 | Interruption | Recovery decision |
 | --- | --- |
@@ -36,11 +36,11 @@ Start with the single-checkout feedback controller. Introduce an operation ID sh
 | After a check, before review | Reuse only a complete receipt for unchanged source and the same command definition. |
 | After review | Restore the decision and prepare the handoff without starting another writer. |
 
-First ship a read-only recovery preview that explains these decisions. Add explicit continuation only after the preview is reliable. Keep automatic restart disabled for unknown effects. Preserve the existing operation lock and detect another active controller before claiming work.
+Only `--continue` claims a new attempt. Active controllers, uncertain effects and changes to trust or scope block dispatch. Dynamic dashboard grants cannot be restored for further work. Recovery inside a single agent turn, swarm recovery and automatic restarts remain out of scope.
 
-**Exit test.** Inject process termination at each boundary, restart twice and compare with an uninterrupted fixture. There must be zero duplicate writes, zero silent permission expansions and no budget reset across recovery attempts. A changed checkout, ambiguous effect or revoked approval must stop recovery with the affected action identified.
+**Exit test.** The [offline process fixture](../tests/test_recovery_process.py) kills a controller four times and compares its writes, checks, calls and outcome with an uninterrupted run. [Eligibility tests](../tests/test_recovery.py) cover changed inputs, exhausted budgets, active controllers and revoked approval.
 
-### 3. Connect every acceptance criterion to evidence
+### 3. Connect every acceptance criterion to evidence — next
 
 Give each criterion a stable ID and record how it will be judged. Allow an approved check, a source finding for a reviewer to inspect, or an explicit human decision. Let a planner propose the mapping while the operator owns the criteria and command permissions. Invalidate a receipt when its source or check definition changes.
 
