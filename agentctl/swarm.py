@@ -60,8 +60,13 @@ async def integrate(root, cfg, folder, config, workflow_name, baseline_fingerpri
     current = await asyncio.to_thread(snapshot, root, cfg)
     if current["fingerprint"] != baseline_fingerprint:
         raise UserError("Project files changed since the swarm started; refusing to apply. Review the patch or kept branch manually.")
-    applied = await asyncio.to_thread(worktree.apply_patch, root, patch)
     spec = config["workflows"][workflow_name]
+    # Check permissions before changing the checkout as well as at dispatch.
+    checks = (config["tools"][name] for name in spec["required_checks"])
+    if any("sandbox" in tool or tool.get("pass_env") for tool in checks):
+        from .trust import require_trust
+        require_trust(root, config)
+    applied = await asyncio.to_thread(worktree.apply_patch, root, patch)
     evidence = []
     if spec["required_checks"]:
         runtime = AgentRuntime(root, cfg, Path(folder) / ("integration-" + new_id()), config, workflow_name,

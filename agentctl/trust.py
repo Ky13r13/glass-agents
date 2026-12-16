@@ -23,6 +23,10 @@ def execution_surface(config):
         # Keep existing approvals for unchanged host tools. Switching execution targets
         # or changing the sandbox inputs, limits or image requires fresh approval.
         tool = {"argv": spec["argv"], "cwd": spec.get("cwd", ".")}
+        if spec.get("pass_env"):
+            tool["pass_env"] = sorted(spec["pass_env"])
+        if spec.get("allow_option_like_inputs"):
+            tool["allow_option_like_inputs"] = True
         if "sandbox" in spec:
             from .sandbox import LIMITS
             tool.update(sandbox=spec["sandbox"], timeout_seconds=spec.get("timeout_seconds", 120), limits=LIMITS)
@@ -62,6 +66,10 @@ def describe(surface):
     for name, spec in surface["tools"].items():
         target = "Disposable Docker" if "sandbox" in spec else "Project host"
         lines.append(f"  tool {name} · {target} · {json.dumps(spec['argv'], ensure_ascii=False)} (cwd {spec['cwd']})")
+        if spec.get("pass_env"):
+            lines.append("    Additional host variables: " + ", ".join(spec["pass_env"]))
+        if spec.get("allow_option_like_inputs"):
+            lines.append("    Allows option-like input arguments")
         if "sandbox" in spec:
             policy = spec["sandbox"]
             lines += [f"    Local image {policy['image']}", "    Network disabled · no host mounts · no host fallback",

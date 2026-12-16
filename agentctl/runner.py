@@ -256,7 +256,8 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         agents = json.loads(frozen_text)
         if not source.is_file() or digest(read_text(source)) != record.get("agents_config_sha256"):
             raise UserError("Project agent definitions changed since preparation. Prepare a fresh agents run.")
-        if any("sandbox" in tool for tool in agents["tools"].values()):
+        # Approval can change between preparing a run and launching its frozen command set.
+        if not record.get("loop_demo") or any("sandbox" in tool for tool in agents["tools"].values()):
             from .trust import require_trust
             require_trust(root, agents)
     if backend == "codex-local":

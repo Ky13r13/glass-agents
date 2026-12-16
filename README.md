@@ -35,6 +35,8 @@ On a Mac, open **Open Glass.command** in Finder or run `bash "Open Glass.command
 3. [Review permissions](docs/SAFETY_AND_STORAGE.md) before launch. Ordinary project checks run on the host by default. Hosted models receive the context sent to them.
 4. [Inspect the evidence](docs/REFERENCE.md#readiness-for-human-review) against the current checkout before merging.
 
+Run `agentctl agents trust --dry-run` to [preview managed tool permissions](docs/REFERENCE.md#preview-managed-tool-permissions) before approving commands. Host project tools inherit a limited environment. Declare extra variable names in `pass_env` and review the updated approval.
+
 **Want to review a patch before it touches your source?** [Isolated proposals](docs/REFERENCE.md#propose-an-isolated-edit) use a tool-free Ollama request and disposable Docker containers. Applying a change requires separate approval and fresh checks.
 
 **Working through several steps?** [Run an executable plan](docs/REFERENCE.md#execute-a-plan) with `--plan auto` or a JSON file. Open **Plans** to see dependencies, bounded retries and check evidence. Glass tests the combined patch before offering it for approval.
