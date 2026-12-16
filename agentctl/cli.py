@@ -162,7 +162,7 @@ def dispatch(args):
     if args.command == "dashboard":
         from .dashboard import serve_dashboard
         root = None
-        if not args.demo and (args.directory is not None or sys.platform != "win32"):
+        if not args.demo and (args.directory is not None or sys.platform not in {"win32", "darwin"}):
             root = project_root(args.directory or ".")
         return serve_dashboard(root, args.port, not args.no_browser, args.demo)
     if args.command == "workflow":

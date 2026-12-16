@@ -67,7 +67,7 @@ Version 0.3 extends the existing agentctl project with a local browser GUI. The 
 
 ## Start
 
-Requires Python 3.11+. Native Windows users can follow the [Windows setup guide](WINDOWS_SETUP.md). On Linux and WSL, open the dashboard from the extracted project directory.
+Requires Python 3.11+. See [macOS setup](MACOS_SETUP.md) or [Windows setup](WINDOWS_SETUP.md) for the native folder picker. On Linux and WSL, open the dashboard from the extracted project directory.
 
 From the extracted project directory:
 

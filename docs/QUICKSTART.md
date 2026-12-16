@@ -24,7 +24,7 @@ py -m venv .venv-demo
 .\.venv-demo\Scripts\python.exe -m agentctl -C "$HOME/glass-review-demo" dashboard
 ~~~
 
-**Linux or WSL from source**
+**macOS, Linux or WSL from source**
 
 ~~~bash
 python3 -m venv .venv-demo

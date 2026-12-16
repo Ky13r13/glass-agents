@@ -10,7 +10,7 @@
 | Configure a project | [Defaults](#editable-defaults) · [Command trust](#executable-paths-and-command-approval) · [Skills](#managed-skills) |
 | Diagnose a failure | [Exit codes](#exit-codes-and-failure-records) · [Plan corrections](#when-a-build-step-is-wrong) |
 
-For a checkout you actively update on Linux or WSL, use `bash install.sh --link --replace` once. The installed `agentctl` command then uses that checkout. Restart an open dashboard after an update to load the current UI.
+For a checkout you actively update on macOS, Linux or WSL, use `bash install.sh --link --replace` once. The installed `agentctl` command then uses that checkout. Restart an open dashboard after an update to load the current UI. See [Mac setup](MACOS_SETUP.md) for the Finder launcher and virtual environment.
 
 Global directory option: `agentctl -C /path/to/project COMMAND`. The directory flag goes before the subcommand. The app finds the nearest ancestor with Glass project settings or managed-agent definitions, otherwise the Git root, otherwise the supplied directory.
 
@@ -30,11 +30,11 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `agents message ID --to NAME --text TEXT` | Queue operator feedback for a managed agent. |
 | `agents messages ID [--to NAME]` | Read addressed operator and peer messages in a managed run. |
 | `agents events ID [--follow]` | Inspect the actual event stream. |
-| `dashboard [--port 8765] [--no-browser]` | On Windows, Glass chooses a free port if 8765 is unavailable. The single-use link opens a brief sign-in page that forwards to the dashboard. Use Teams to draft agents from a prompt, save project-local definitions, and launch a workflow. |
+| `dashboard [--port 8765] [--no-browser]` | On macOS and Windows, Glass chooses a free port if 8765 is unavailable. The single-use link opens a brief sign-in page that forwards to the dashboard. Use Teams to draft agents from a prompt, save project-local definitions, and launch a workflow. |
 | `dashboard --demo` | Preview isolated synthetic CLI activity without connecting a model. |
 | `init [path]` | Create minimal helpers and a fresh repository map; preserve existing guidance/config. |
 | `inspect [--json]` | Read-only inventory, helper recommendations and inferred commands. |
-| `doctor` | OS, RAM, GPU/driver, executable and Ollama checks. |
+| `doctor` | OS, RAM, GPU/driver, executable and Ollama checks. On macOS, reports process architecture, physical RAM and available display adapter names. |
 | `context GOAL` | Prepare a packet without a model call. |
 | `start GOAL` | Prepare and execute a scripted task. |
 | `start GOAL --interactive` | Open Codex's terminal UI with the packet. |
@@ -66,7 +66,7 @@ Feedback reviewers and swarm critics assess maintainability alongside correctnes
 
 Start in a fresh Glass checkout with the managed dependencies installed. The example uses three files already in this repository and the starter team's Claude SDK roles. You need a local Linux Docker engine with cgroup v2 and a trusted Python 3 image with no declared volumes.
 
-1. [Inspect the local image](https://docs.docker.com/reference/cli/docker/image/inspect/) you intend to use. This example assumes `python:3.11-slim` is already present. On native Windows replace `unix:///var/run/docker.sock` with `npipe:////./pipe/docker_engine`.
+1. [Inspect the local image](https://docs.docker.com/reference/cli/docker/image/inspect/) you intend to use. This example assumes `python:3.11-slim` is already present. On macOS with a per-user Docker Desktop socket, replace `unix:///var/run/docker.sock` with `"unix://$HOME/.docker/run/docker.sock"` in these examples. On native Windows replace `unix:///var/run/docker.sock` with `npipe:////./pipe/docker_engine`.
 
    ~~~sh
    docker --host unix:///var/run/docker.sock image inspect --format '{{.ID}}' python:3.11-slim
@@ -351,7 +351,7 @@ This prepares a new run with a new budget. It does not continue an interrupted p
 
 ## Editable defaults
 
-**dashboard** supports --port, --no-browser and --demo on Linux, WSL, and native Windows. On Windows, run `agentctl dashboard` and choose an existing project folder in the browser. Glass initializes that exact folder if needed and keeps it open for the lifetime of the dashboard process. On Linux and WSL, the command uses the current project. To open a project directly on any platform, put the global -C project option before the command. The synthetic demo creates its own temporary workspace. **Teams** can draft with Codex, Claude Code, or Ollama, accepts a planner model override, and allows cancelling an in-progress draft. The run panel offers **Write access** for eligible queued and active runs.
+**dashboard** supports --port, --no-browser and --demo on macOS, Linux, WSL, and native Windows. On macOS and Windows, run `agentctl dashboard` and choose an existing project folder in the browser. Glass initializes that exact folder if needed and keeps it open for the lifetime of the dashboard process. On Linux and WSL, the command uses the current project. To open a project directly on any platform, put the global -C project option before the command. The synthetic demo creates its own temporary workspace. **Teams** can draft with Codex, Claude Code, or Ollama, accepts a planner model override, and allows cancelling an in-progress draft. The run panel offers **Write access** for eligible queued and active runs.
 
 **Teams** launches saved teams by name. **Agent library** saves standalone definitions in the project. Agent JSON export and import carry reusable configuration. Project tool and MCP settings, peer links, and run context stay with their project or run.
 

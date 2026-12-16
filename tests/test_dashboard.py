@@ -644,8 +644,6 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         def cleanup():
             server.shutdown()
             server.server_close()
-            if server.dashboard is not None:
-                server.dashboard.close()
 
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(cleanup)
@@ -665,7 +663,8 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         headers["Cookie"] = login["Set-Cookie"].split(";", 1)[0]
         self.assertIn(b"Open a project in Glass", request("GET", "/")[1])
         self.assertEqual(request("GET", "/api/state")[0], 409)
-        with patch("agentctl.dashboard_windows.choose_folder", return_value=str(folder)):
+        picker = "dashboard_macos" if sys.platform == "darwin" else "dashboard_windows"
+        with patch(f"agentctl.{picker}.choose_folder", return_value=str(folder)):
             status, result, _ = request("POST", "/api/project/browse", "{}")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(result)["folder"], str(folder))
@@ -673,9 +672,11 @@ Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(
         self.assertFalse((folder / ".agentctl").exists())
         copied_path = json.dumps({"folder": f'"{folder}"'})
         self.assertEqual(request("POST", "/api/project/open", copied_path)[0], 200)
+        # DashboardWorkspace releases the project lock before deleting its temp tree.
+        self.dashboard = server.dashboard
         self.assertTrue((folder / ".agentctl" / "config.toml").is_file())
         self.assertEqual(guidance.read_text(encoding="utf-8"), "# Existing project guidance\n")
-        self.assertEqual(server.dashboard.root, folder)
+        self.assertEqual(server.dashboard.root, folder.resolve())
         self.assertIn(b"Glass home", request("GET", "/")[1])
         self.assertEqual(request("GET", "/api/state")[0], 200)
         self.assertEqual(request("POST", "/api/project/open", body)[0], 400)
