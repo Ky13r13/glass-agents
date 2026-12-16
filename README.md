@@ -6,7 +6,16 @@ Glass is a local agent dashboard for **Claude Agent SDK, Codex, OpenCode, and Ol
 
 The [architecture guide](docs/ARCHITECTURE.md) follows a bug fix from the launch request to the files and check results Glass saves. It includes a dry run you can try without signing in to a provider.
 
-The [autonomous engineering roadmap](docs/ROADMAP.md) starts with a dependable handoff to a human reviewer. For a finished planned feedback run, choose **Results → Check readiness** or run `agentctl readiness RUN_ID`. Glass compares the final review and required checks with the current project. It explains missing or stale evidence without running commands or contacting a model. See the [worked example](docs/REFERENCE.md#readiness-for-human-review).
+## Read a run
+
+Open **Results** for the outcome and next action. The review graph connects recorded feedback rounds, required checks and reviewer comments. Other runs show a breakdown of recorded activity. Expand the evidence, earlier rounds or raw output when you need details.
+
+1. **Interrupted run** — choose **Preview recovery** or run `agentctl recover RUN_ID`. Only use `agentctl recover RUN_ID --continue` when the [recovery preview](docs/REFERENCE.md#recover-an-interrupted-feedback-run) shows the step you want. It keeps the original budget and stops if the last action's effect is unknown.
+2. **Finished run** — choose **Check readiness** or run `agentctl readiness RUN_ID` for a planned feedback workflow. Glass compares the final review and required checks with the current project. See the [worked example](docs/REFERENCE.md#readiness-for-human-review).
+
+Both previews work without running project commands or contacting a model. A human decides whether to merge. See the [autonomous engineering roadmap](docs/ROADMAP.md).
+
+Glass asks agents to lead with the answer, number steps and make the next action clear. These [response defaults](AGENTS.md#replies-to-people) follow [i-have-adhd](https://github.com/ayghri/i-have-adhd). Your instructions and required output formats take precedence.
 
 ## Open the dashboard
 

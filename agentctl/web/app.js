@@ -73,7 +73,10 @@ function renderSetupCard() {
   $('setup-card').hidden = !state || state.demo || state.managed.configured || currentView !== 'agents';
 }
 function selectJob(id) {
-  if (selected !== id) focus = null;
+  if (selected !== id) {
+    focus = null;
+    setTab(finishedStates.has(jobById(id)?.status) ? 'results' : 'activity');
+  }
   selected = id; resultsKey = ''; renderedFeed = ''; flowKey = '';
   renderList(); renderDetail(); loadEvents();
 }
@@ -538,6 +541,44 @@ function renderTeam(job) {
   }
   root.append(block);
 }
+// A small text-only subset. Agent output never becomes HTML, links or embedded resources.
+function readableText(text) {
+  const body = node('div', 'prose');
+  let list, code;
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    if (line.startsWith('```')) {
+      if (code) code = null;
+      else { code = node('pre'); body.append(code); }
+      list = null;
+      continue;
+    }
+    if (code) { code.append(line + '\n'); continue; }
+    if (!line.trim()) { list = null; continue; }
+    const heading = line.match(/^#{1,6}\s+(.+)/);
+    const bullet = line.match(/^\s*(?:[-*+]|\d+\.)\s+(.+)/);
+    const row = node(heading ? 'h4' : bullet ? 'li' : 'p');
+    const content = heading?.[1] || bullet?.[1] || line;
+    for (const part of content.split(/(`[^`]+`|\*\*[^*]+\*\*)/g)) {
+      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) row.append(node('code', '', part.slice(1, -1)));
+      else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) row.append(node('strong', '', part.slice(2, -2)));
+      else row.append(part);
+    }
+    if (bullet) {
+      const type = /^\s*\d/.test(line) ? 'ol' : 'ul';
+      if (list?.localName !== type) { list = node(type); body.append(list); }
+      list.append(row);
+    } else { list = null; body.append(row); }
+  }
+  return body;
+}
+function disclosure(label) {
+  const details = node('details');
+  details.append(node('summary', '', label));
+  return details;
+}
+function reviewLabel(decision) {
+  return ({accept: 'Reviewer accepted', revise: 'Changes requested', reject: 'Reviewer rejected'})[decision] || 'Review recorded';
+}
 function renderFeed() {
   const job = jobById(selected); if (!job) return;
   const cache = feeds.get(job.id) || {events: []};
@@ -561,12 +602,24 @@ function renderFeed() {
   for (const event of events.slice(-350)) {
     const item = node('article', 'event ' + event.kind);
     const title = node('div', 'event-title');
-    title.append(node('span', '', event.label), node('span', 'event-status', event.status || ''));
+    const time = eventTime(event);
+    const review = event.flow?.type === 'review.decision';
+    const label = review ? reviewLabel(event.flow.decision) + ' · ' + event.flow.actor : event.label;
+    const status = [event.status, time && new Date(time).toLocaleTimeString()].filter(Boolean).join(' · ');
+    title.append(node('span', '', label), node('span', 'event-status', status));
     item.append(title);
-    if (event.text) item.append(node('div', 'event-text', event.text));
-    if (event.detail) {
-      const details = node('details');
-      details.append(node('summary', '', 'Output'), node('pre', '', event.detail));
+    const text = review ? event.review_feedback : event.text;
+    if (text) {
+      if (event.kind === 'message' && typeof text === 'string' && text.length < 8000) item.append(readableText(text));
+      else if (text.length > 350 || String(text).split('\n').length > 5) {
+        const details = disclosure('Show full text');
+        details.append(node('pre', '', text));
+        item.append(node('div', 'event-text', clip(text, 150)), details);
+      } else item.append(node('div', 'event-text', text));
+    }
+    if (event.detail || review) {
+      const details = disclosure(review ? 'Review data' : 'Output');
+      details.append(node('pre', '', review ? event.text : event.detail));
       item.append(details);
     }
     feed.append(item);
@@ -606,17 +659,124 @@ function renderJobConnections(job) {
   }
   root.append(block);
 }
-function readinessPanel(runId) {
-  const panel = node('section', 'managed-agent'), heading = node('div', 'managed-agent-heading');
+function renderRunPath(job) {
+  const figure = $('run-path');
+  if (!figure || selected !== job.id) return;
+  const events = feeds.get(job.id)?.events || [];
+  const rounds = new Map();
+  if (job.run?.workflow_type === 'feedback') {
+    for (const {flow, review_feedback} of events) {
+      if (!flow?.iteration || !['iteration.started', 'review.decision'].includes(flow.type)) continue;
+      rounds.set(flow.iteration, {...flow, feedback: review_feedback});
+    }
+    // The event window is bounded. Retain the last recorded review if it has scrolled out.
+    const last = job.run.final_review;
+    if (last?.iteration && !rounds.get(last.iteration)?.decision) {
+      rounds.set(last.iteration, {...last, check_count: last.check_ids?.length});
+    }
+  }
+  figure.replaceChildren();
+  figure.hidden = !rounds.size && !events.length;
+  if (!rounds.size) {
+    if (!events.length) return;
+    const caption = (events.length >= 2000 ? 'Latest ' : '') + events.length + (events.length === 1 ? ' recorded event' : ' recorded events');
+    const bar = node('div', 'event-bar'), legend = node('ul', 'event-legend');
+    bar.setAttribute('aria-hidden', 'true');
+    const counts = {message: 0, tool: 0, error: 0, other: 0};
+    for (const {kind} of events) counts[Object.hasOwn(counts, kind) ? kind : 'other']++;
+    for (const [kind, label] of Object.entries({message:'Messages', tool:'Tool events', error:'Errors', other:'Other'})) {
+      if (!counts[kind]) continue;
+      const segment = node('span', kind);
+      segment.style.flexGrow = counts[kind];
+      bar.append(segment);
+      legend.append(node('li', kind, label + ' · ' + counts[kind]));
+    }
+    figure.append(node('figcaption', '', caption), bar, legend);
+    return;
+  }
+  const path = node('ol', 'round-path');
+  const steps = [...rounds].sort(([a], [b]) => a - b);
+  figure.append(node('figcaption', '', 'Review history'), path);
+  const earlier = disclosure('Show earlier rounds');
+  for (const [index, [round, flow]] of steps.entries()) {
+    const decision = flow.decision ? reviewLabel(flow.decision) : 'No decision recorded';
+    const count = flow.check_count;
+    let result = 'No check count recorded';
+    if (count === 0) result = 'No required checks';
+    else if (count > 0) {
+      result = count + (count === 1 ? ' required check' : ' required checks');
+      if (flow.checks_pass === true) result += ' passed';
+      if (flow.checks_pass === false) result += ' · unmet';
+    }
+    const name = 'Round ' + round;
+    if (index < steps.length - 4) {
+      infoRow(earlier, name, [decision, result, flow.feedback].filter(Boolean).join(' · '));
+      continue;
+    }
+    const tone = flow.decision === 'reject' ? 'reject' : flow.decision === 'revise' ? 'revise' : '';
+    const item = node('li', tone);
+    item.append(node('span', 'round-label', name), node('strong', '', decision), node('span', 'round-checks', result));
+    if (flow.feedback) {
+      item.append(node('p', 'review-quote', clip(flow.feedback, 105)));
+      if (flow.feedback.length > 105) {
+        const more = disclosure('Full feedback');
+        more.append(readableText(flow.feedback));
+        item.append(more);
+      }
+    }
+    path.append(item);
+  }
+  if (steps.length > 4) figure.append(earlier);
+}
+function outcomePanel(job) {
+  const runId = job.run_id, run = job.run || {};
+  const feedback = job.backend === 'claude-sdk' && run.workflow_type === 'feedback' && runId;
+  const recovery = feedback && ['interrupted', 'running'].includes(run.status);
+  const panel = node('section', 'outcome'), heading = node('div', 'outcome-heading');
+  const outcomes = {accepted: 'Reviewer accepted', rejected: 'Reviewer rejected', limit_reached: 'Workflow limit reached'};
+  const status = job.status === 'completed' ? outcomes[run.loop_outcome] || 'Run completed'
+    : 'Run ' + job.status.replaceAll('_', ' ');
+  heading.append(node('h3', '', status));
+  panel.append(heading);
+  const summary = [];
+  if (run.loop_iteration) summary.push('Round ' + run.loop_iteration);
+  if (run.attempt > 1) summary.push('Attempt ' + run.attempt);
+  if (run.loop_outcome && !outcomes[run.loop_outcome] && run.loop_outcome !== job.status) summary.push(run.loop_outcome.replaceAll('_', ' '));
+  if (run.changes) {
+    const files = ['added', 'changed', 'removed'].reduce((n, k) => n + (run.changes[k]?.length || 0), 0);
+    summary.push(files + (files === 1 ? ' file changed' : ' files changed'));
+  }
+  const checks = run.checks || [];
+  summary.push(checks.length ? checks.filter(checkPassed).length + ' of ' + checks.length + ' recorded checks passed' : 'No checks recorded');
+  panel.append(node('p', 'outcome-meta', summary.join(' · ')));
+  if (job.error) panel.append(node('p', 'error-text', job.error));
+  if (!feedback || (!recovery && !finishedStates.has(run.status))) {
+    if (finishedStates.has(job.status) && runId && run.status !== 'running') {
+      heading.append(button('Add a check', 'button secondary', () => $('verify-command').focus()));
+    } else heading.append(button('View activity', 'button secondary', () => setTab('activity')));
+    return panel;
+  }
   const report = node('div');
   report.setAttribute('role', 'status');
-  const scan = button('Check readiness', 'button secondary small', async () => {
+  const scan = button(recovery ? 'Preview recovery' : 'Check readiness', 'button secondary small', async () => {
     scan.disabled = true;
     report.replaceChildren(node('p', 'info-caption', 'Comparing saved evidence with the current project…'));
     try {
-      const data = await api('/api/readiness?id=' + encodeURIComponent(runId));
+      const path = recovery ? '/api/recovery?id=' : '/api/readiness?id=';
+      const data = await api(path + encodeURIComponent(runId));
       // Each Results view owns its report, so a late response cannot replace another run's result.
       if (!panel.isConnected) return;
+      scan.textContent = 'Check again';
+      if (recovery) {
+        report.replaceChildren(node('strong', '', data.recoverable ? 'Recovery available' : 'Recovery unavailable'));
+        infoRow(report, 'Phase', data.phase);
+        infoRow(report, 'Next step', data.action);
+        for (const reason of data.reasons) report.append(node('p', 'call-task', reason));
+        if (data.recoverable && data.run_id === runId && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(runId)) {
+          infoRow(report, 'Run in the project directory', 'agentctl recover ' + runId + ' --continue');
+        }
+        return;
+      }
       report.replaceChildren(node('strong', '', data.ready ? 'Ready for human review' : 'Not ready for human review'));
       if (data.objective) infoRow(report, 'Objective', data.objective);
       for (const reason of data.reasons) report.append(node('p', 'call-task', reason));
@@ -628,34 +788,48 @@ function readinessPanel(runId) {
       if (review?.decision) infoRow(report, 'Review', [review.reviewer, review.decision, 'round ' + review.iteration].join(' · '));
       for (const check of data.checks) infoRow(report, check.tool, [check.status, check.call_id].filter(Boolean).join(' · '));
       report.append(node('p', 'info-caption', 'Compared at ' + new Date().toLocaleTimeString() + '. Check again after edits.'));
-      scan.textContent = 'Check again';
     } catch (error) {
       report.replaceChildren(node('p', 'error-text', error.message));
     } finally {
       scan.disabled = false;
     }
   });
-  heading.append(node('h3', '', 'Human review'), scan);
-  panel.append(heading, node('p', 'info-caption', 'Compare saved evidence with the current source without rerunning tests or calling a model.'), report);
+  heading.append(scan);
+  const caption = recovery ? 'Preview the last checkpoint. Continue from the terminal only if the run has stopped.'
+    : 'Compare recorded evidence with the current source before human review. This runs no tests or models.';
+  panel.append(node('p', 'info-caption', caption), report);
   return panel;
+}
+function checkPassed(check) {
+  return check.exit_code === 0 && check.contract_passed !== false && !check.source_changed_during_check;
 }
 function renderResults(job) {
   const run = job.run || {};
-  const key = job.id + JSON.stringify([job.run_id, job.status, run.workflow_type, run.answer_excerpt, run.checks, run.evidence, run.changes, run.usage, run.loop_outcome, state.verifying]);
+  const key = job.id + JSON.stringify([job.run_id, job.status, run.status, run.attempt, run.workflow_type, run.answer_excerpt, run.checks, run.evidence, run.changes, run.usage, run.loop_outcome, run.final_review, state.verifying]);
   if (resultsKey === key) return;
   resultsKey = key;
   const root = $('tab-results'); root.replaceChildren();
-  const block = node('div', 'info-block');
-  if (finishedStates.has(job.status) && run.workflow_type === 'feedback' && job.run_id) {
-    block.append(readinessPanel(job.run_id));
-  }
-  block.append(node('h3', '', 'Reported result'));
-  if (run.loop_outcome) infoRow(block, 'Outcome', run.loop_outcome + ' · round ' + run.loop_iteration);
-  block.append(node('div', 'answer-preview', run.answer_excerpt || job.error || 'The answer appears when the task finishes.'));
-  block.append(node('p', 'info-caption', 'Reported by the agent. Verification is recorded separately below.'));
+  const block = node('div', 'results-body');
+  const figure = node('figure', 'run-path');
+  figure.id = 'run-path';
+  root.append(outcomePanel(job), figure, block);
+  renderRunPath(job);
+  block.append(node('h3', '', 'Agent report'));
+  if (run.answer_excerpt) {
+    const answer = run.answer_excerpt;
+    const start = run.workflow_type === 'feedback' ? answer.indexOf('\n## Worker account (unverified)') : -1;
+    if (start > 0) {
+      const context = disclosure('Goal, roles and recorded evidence');
+      const paths = answer.match(/\nFull loop state: [^\n]*\nAgent messages: [^\n]*\s*$/);
+      context.append(readableText(answer.slice(0, start)));
+      if (paths) context.append(node('pre', '', paths[0].trim()));
+      block.append(readableText(answer.slice(start, paths?.index)), context);
+    } else block.append(readableText(answer));
+    if (answer.length >= 6000) block.append(button('Open answer.md', 'text-button', () => openArtifact(job.id, 'answer.md')));
+    block.append(node('p', 'info-caption', 'Agent statements and reviewer decisions do not establish correctness.'));
+  } else block.append(node('p', 'info-caption', finishedStates.has(job.status) ? 'No answer recorded.' : 'Waiting for a result…'));
   if (run.evidence?.length) {
-    const details = node('details', 'info-block');
-    details.append(node('summary', '', 'Inspect Glass evidence at completion'));
+    const details = disclosure('Inspect Glass evidence at completion');
     for (const item of run.evidence) {
       const location = item.check_id || (item.path && item.path + ':' + item.line);
       const detail = [location, item.command, item.finding || item.unverified, item.excerpt, item.reason];
@@ -666,35 +840,41 @@ function renderResults(job) {
   }
   block.append(node('h3', '', 'Verification'));
   if ((run.checks || []).length) {
-    for (const check of run.checks) {
-      const ok = check.exit_code === 0 && check.contract_passed !== false;
-      block.append(node('div', 'check-result ' + (ok ? 'pass' : 'fail'), (ok ? '✓' : '×') + ' exit ' + check.exit_code + ' · ' + check.argv.join(' ') + (check.contract_passed === false ? ' · output contract failed' : '') + (check.source_changed_during_check ? ' · source changed during check' : '')));
+    const prior = disclosure('Show earlier checks');
+    for (const [i, check] of run.checks.entries()) {
+      const ok = checkPassed(check);
+      const outcome = ok ? 'Passed' : check.source_changed_during_check ? 'Source changed' : 'Failed';
+      const target = i < run.checks.length - 3 ? prior : block;
+      const invalid = check.exit_code === 0 && check.contract_passed === false;
+      target.append(node('div', 'check-result ' + (ok ? 'pass' : 'fail'), outcome + ' · exit ' + check.exit_code + ' · ' + check.argv.join(' ') + (invalid ? ' · output contract failed' : '')));
     }
+    if (run.checks.length > 3) block.append(prior);
     block.append(node('p', 'info-caption', 'Historical results; later source changes make them stale.'));
   } else block.append(node('p', 'info-caption', 'No verification recorded.'));
-  if (finishedStates.has(job.status) && job.run_id) {
+  if (finishedStates.has(job.status) && job.run_id && run.status !== 'running') {
     const form = node('form', 'check-form'), input = node('input');
+    input.id = 'verify-command';
     input.placeholder = 'python3 -m unittest discover -s tests'; input.required = true; input.setAttribute('aria-label', 'Verification command');
     const submit = node('button', 'button secondary small', state.verifying ? 'Checking…' : 'Run check'); submit.disabled = state.verifying;
     form.append(input, submit);
     form.addEventListener('submit', async e => { e.preventDefault(); try { await api('/api/verify', {id: job.id, command: input.value}); toast('Verification started.'); await refresh(); } catch (err) { toast(err.message); } });
     block.append(form);
   }
+  const records = disclosure('Files, usage and raw output');
+  block.append(records);
   if (run.changes) {
     const paths = ['added', 'changed', 'removed'].flatMap(k => (run.changes[k] || []).map(p => k + ': ' + p));
-    infoRow(block, 'Changed files', paths.join('\n') || 'None in scanned source');
+    infoRow(records, 'Changed files', paths.join('\n') || 'None in scanned source');
   }
-  infoRow(block, 'Reported usage', run.usage && Object.keys(run.usage).length ? JSON.stringify(run.usage) : 'Not reported');
-  if (run.reported_cost_usd !== null && run.reported_cost_usd !== undefined) infoRow(block, 'Reported cost', '$' + run.reported_cost_usd.toFixed(4) + ' (estimate)');
-  block.append(node('h3', '', 'Files'));
+  infoRow(records, 'Reported usage', run.usage && Object.keys(run.usage).length ? JSON.stringify(run.usage) : 'Not reported');
+  if (run.reported_cost_usd != null) infoRow(records, 'Reported cost', '$' + run.reported_cost_usd.toFixed(4) + ' (estimate)');
   const artifacts = node('div', 'artifacts-grid');
   const fileNames = ['answer.md', 'PACKET.md', 'events.jsonl', 'stderr.log', 'manifest.json', 'launch.json'];
   if (job.backend === 'claude-sdk') fileNames.push('loop/state.json', 'loop/messages.jsonl');
   for (const file of fileNames) {
     const b = button(file, 'artifact-button', () => openArtifact(job.id, file)); b.disabled = !job.run_id; artifacts.append(b);
   }
-  block.append(artifacts);
-  root.append(block);
+  records.append(artifacts);
 }
 async function openArtifact(id, name) {
   try {
@@ -831,7 +1011,12 @@ function renderHistory() {
 async function loadEvents() {
   const job = jobById(selected); if (!job || !job.run_id) return;
   const id = job.id, cache = feeds.get(id) || {offset: 0, events: []};
-  if (cache.loading || (cache.done && finishedStates.has(job.status))) return;
+  if (cache.attempt !== job.run?.attempt) {
+    cache.done = false;
+    cache.attempt = job.run?.attempt;
+  }
+  if (cache.loading || (cache.done && finishedStates.has(job.status) && job.run?.status !== 'running')) return;
+  const start = cache.offset;
   cache.loading = true; feeds.set(id, cache);
   try {
     let result;
@@ -841,8 +1026,8 @@ async function loadEvents() {
     } while (result.events.length >= 150);
     cache.diagnostic = result.diagnostic;
     if (cache.events.length > 2000) cache.events = cache.events.slice(-2000);
-    if (!result.events.length && finishedStates.has(job.status)) cache.done = true;
-    if (selected === id) { renderFlow(job); renderFeed(); }
+    cache.done = !result.events.length && finishedStates.has(job.status) && job.run?.status !== 'running';
+    if (selected === id) { renderFlow(job); renderFeed(); if (cache.offset !== start) renderRunPath(jobById(id)); }
   } catch (error) { /* A queued task may not have written events yet; the next poll retries. */ }
   finally { cache.loading = false; }
 }
@@ -859,7 +1044,11 @@ async function refresh() {
     const queued = state.jobs.filter(j => j.status === 'queued').length;
     $('agent-count').textContent = state.jobs.length;
     $('live-counts').textContent = state.verifying ? 'verifying…' : active + ' running · ' + queued + ' queued';
-    if (!selected && state.jobs.length) selected = state.jobs.find(j => activeStates.has(j.status))?.id || state.jobs[0].id;
+    if (!selected && state.jobs.length) {
+      const initial = state.jobs.find(j => activeStates.has(j.status)) || state.jobs[0];
+      selected = initial.id;
+      if (finishedStates.has(initial.status)) setTab('results');
+    }
     const workflow = $('launch-workflow');
     const nextWorkflowKey = JSON.stringify([state.workflows, state.managed && state.managed.workflows]);
     if (workflowKey !== nextWorkflowKey && !$('launch-dialog').open) {
@@ -971,6 +1160,7 @@ for (const item of document.querySelectorAll('[data-filter]')) item.addEventList
 });
 function setTab(name) {
   tab = name;
+  $('flow-panel').hidden = name === 'results';
   for (const b of document.querySelectorAll('[data-tab]')) { b.classList.toggle('active', b.dataset.tab === tab); b.setAttribute('aria-selected', String(b.dataset.tab === tab)); }
   for (const name of ['activity', 'results', 'details']) $('tab-' + name).hidden = name !== tab;
 }
