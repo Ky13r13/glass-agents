@@ -148,6 +148,9 @@ class DisposableChecks(BaseWorkspace):
 
     def test_manifest_refuses_unscanned_ignored_oversize_and_changed_files(self):
         before = self.record["before"]
+        alias = self.root / "src" / ".."
+        self.assertEqual(sandbox._payload(alias, self.tool, before),
+                         sandbox._payload(self.runtime.root, self.tool, before))
         with patch.object(sandbox, "MAX_INPUT_BYTES", 1), self.assertRaisesRegex(UserError, "limit"):
             sandbox._payload(self.root, self.tool, before)
         with self.assertRaisesRegex(UserError, "scanned"):

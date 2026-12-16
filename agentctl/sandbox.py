@@ -134,6 +134,8 @@ def matches(receipt, policy, observed):
 
 
 def _payload(root, spec, observed):
+    # Compare canonical paths on both sides, including Windows short temp paths.
+    root = Path(root).resolve()
     files, total = {}, 0
     patterns = ignore_patterns(root)
     if observed.get("observed_omitted"):
