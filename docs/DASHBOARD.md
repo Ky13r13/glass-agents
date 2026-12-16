@@ -36,7 +36,9 @@ Choose a run from the **Runs** list to open its communication map. On wide scree
 
 ## Communication map
 
-Each agent appears as an iridescent glass droplet with eyes. The communication map uses Vitreum's graphite Flux render behind the connections, with four thin-film droplet materials for agents. The dashboard ships these as WebP assets for offline use. An agent keeps its material as its status changes. Running agents breathe and blink, completed agents close their eyes, and failed agents look worried. Move the pointer over a droplet to draw it gently toward you. Select it with a click, Enter or Space to see its status, model, recorded task and incoming peer messages. **Show all activity** clears the selection.
+Select a glass droplet with a click, Enter or Space to see its status, model, recorded task and incoming peer messages. **Show all activity** clears the selection. Each agent keeps its own tint as the run progresses. Read the status text and check evidence to judge the result.
+
+![A scripted run in the matte dashboard. The sidebar lists runs and the map links the worker, advisor, reviewer and check command.](activity.png)
 
 During a live managed feedback run, **Write message** opens the composer addressed to the selected agent. Press Send to queue the message. Scroll the map to reach additional agents in larger teams. The dashboard respects the system's reduced-motion preference.
 

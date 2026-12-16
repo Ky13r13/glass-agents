@@ -111,10 +111,11 @@ function renderList() {
     const top = node('div', 'agent-card-top'), label = node('div', 'agent-label');
     const portrait = node('span', 'agent-avatar');
     setPortrait(portrait, jobPortraitId(job), job.status);
-    label.append(portrait, node('strong', '', job.name));
-    top.append(label, badge(job.status));
+    label.append(portrait, node('strong', '', job.external && job.goal ? job.goal : job.name));
+    top.append(label);
     const meta = node('div', 'agent-meta');
-    meta.append(node('span', '', BACKENDS[job.backend] || job.backend), node('span', '', job.permission === 'read-only' ? 'read-only' : 'writes'),
+    meta.append(badge(job.status), node('span', '', BACKENDS[job.backend] || job.backend),
+      node('span', '', job.permission === 'read-only' ? 'read-only' : 'writes'),
       node('span', 'time', elapsed(job)));
     card.append(top, meta);
     card.addEventListener('click', () => selectJob(job.id));
@@ -359,7 +360,7 @@ function layoutFlow(graph) {
   });
   return {W, H};
 }
-// The droplet occupies the upper part of its selection area, above the two labels.
+// The droplet sits above the agent and model labels.
 function edgePort(node, right, level) {
   const agent = isAgent(node);
   const inset = agent ? 22 : 0;
@@ -437,7 +438,6 @@ function renderFlow(job) {
       const portrait = agentPortrait(n.portrait || n.id, n.status);
       for (const [attr, value] of Object.entries({x: (n.w - 100) / 2, y: -7, width: 100, height: 100})) portrait.setAttribute(attr, value);
       group.append(portrait);
-      attachDropletPull(group, portrait);
       group.dataset.agentId = n.id;
       group.setAttribute('tabindex', '0');
       group.setAttribute('role', 'button');
@@ -491,7 +491,7 @@ function renderDetail() {
   const running = activeStates.has(job.status);
   const isSwarm = job.swarm || job.run?.workflow_type === 'swarm';
   const canContinue = finishedStates.has(job.status) && !isSwarm;
-  $('detail-name').textContent = job.name;
+  $('detail-name').textContent = job.external && job.goal ? clip(job.goal, 140) : job.name;
   setPortrait($('detail-avatar'), jobPortraitId(job), job.status);
   $('detail-subtitle').textContent = jobModel(job) + ' · ' + elapsed(job);
   $('detail-status').replaceWith(Object.assign(badge(job.status), {id: 'detail-status'}));
@@ -1482,31 +1482,9 @@ document.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && !document.querySelector('dialog[open]')) openLaunch();
 });
 $('glass-mascot').append(brandPortrait());
-{
-  // A welcome droplet to look through, and a calm one beside first-run setup.
-  const welcome = agentPortrait('glass-welcome', 'running');
-  $('empty-portrait').append(welcome);
-  attachDropletPull($('selection-empty'), welcome);
-  $('setup-portrait').append(agentPortrait('glass-setup', 'idle'));
-}
+$('empty-portrait').append(agentPortrait('glass-welcome', 'idle'));
+$('setup-portrait').append(agentPortrait('glass-setup', 'idle'));
 refresh(); setInterval(refresh, 1000);
-
-const fluidPointer = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
-document.addEventListener('pointermove', event => {
-  if (!fluidPointer.matches) return;
-  // Glass surfaces catch a specular highlight where the pointer is.
-  const target = event.target.closest('.team-agent, .button, .agent-card, .panel, .event, .connection-card');
-  if (!target) return;
-  const box = target.getBoundingClientRect();
-  target.style.setProperty('--reveal-x', (event.clientX - box.left) + 'px');
-  target.style.setProperty('--reveal-y', (event.clientY - box.top) + 'px');
-});
-document.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || !fluidPointer.matches) return;
-  const target = event.target.closest('button:not(:disabled)');
-  if (target) target.animate([{scale: '1'}, {scale: '.97', offset: .25}, {scale: '1.012', offset: .7}, {scale: '1'}],
-    {duration: 230, easing: 'ease-out'});
-});
 
 /* Gliding light indicator under the active nav item, run filter and tab. */
 let indicatorFrame = 0;
