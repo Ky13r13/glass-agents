@@ -83,7 +83,7 @@ class ProposalWorkspace(BaseWorkspace):
 
 
 @unittest.skipUnless(importlib.util.find_spec("jsonschema"), "Managed tools need jsonschema")
-class OfflineProposal(ProposalWorkspace):
+class OfflineWorkspace(ProposalWorkspace):
     def setUp(self):
         super().setUp()
         self.enterContext(patch("agentctl.sandbox._executable", return_value="fixture"))
@@ -117,6 +117,7 @@ class OfflineProposal(ProposalWorkspace):
         (folder / "stderr.log").write_bytes(b"")
         return 0
 
+class OfflineProposal(OfflineWorkspace):
     def test_preview_no_calls_no_new_artifacts_or_project_status(self):
         original = subprocess.Popen
         def safe(argv, *args, **kwargs):

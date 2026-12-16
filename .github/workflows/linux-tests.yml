@@ -29,4 +29,4 @@ jobs:
           [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]]
           export GLASS_TEST_DOCKER_IMAGE="$id"
           python3 -m unittest discover -s tests -p test_sandbox_docker.py -v
-          PYTHONPATH=tests python3 -m unittest -v test_writer_sandbox.DockerWriter test_proposals.LiveProposal
+          PYTHONPATH=tests python3 -m unittest -v test_writer_sandbox.DockerWriter test_proposals.LiveProposal test_execution_plan.LivePlan

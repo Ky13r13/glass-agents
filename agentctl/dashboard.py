@@ -32,7 +32,7 @@ from .model_catalog import model_choices
 from .processes import native_argv, split_command
 from .runner import execute_run, prepare_run, verify
 from .run_access import validate_agent_access, write_scopes
-from . import retention
+from . import execution_plan, retention
 from .uninstall import finish_uninstall, installation, remove_schedules
 from .team_draft import draft_team
 from .workflows import catalog, prepare_template, template_config
@@ -1081,6 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 routes = {
                     "/api/state": dashboard.state,
+                    "/api/plans": lambda: execution_plan.recent(dashboard.root),
                     "/api/swarm/example": lambda: preview_swarm_example(dashboard.root),
                     "/api/skill": lambda: {"text": read_skill(query.get("name", [""])[0])},
                     "/api/team": lambda: team_state(dashboard.root),

@@ -70,6 +70,17 @@ class Plan:
             raise UserError("The proposal exhausted its time budget.")
         return left
 
+    def preview(self, model, endpoint, guidance):
+        tools = self.config["tools"]
+        return {"status": "preview", "model": model, "endpoint": endpoint,
+                "write": self.writable, "source": list(self.files), "workflow": self.name,
+                "guidance": list(guidance),
+                "commands_approved": trust_status(self.root, self.config)["trusted"],
+                "checks": [{"tool": key, "argv": [redact(arg) for arg in tools[key]["argv"]],
+                            "timeout_seconds": tools[key]["timeout_seconds"], **tools[key]["sandbox"]}
+                           for key in self.names],
+                "criteria": self.conditions, "limits": sandbox.LIMITS}
+
     def guidance_hash(self):
         # Applicable nested instructions can be ignored by Git and absent from the source scan.
         return fingerprint(proposal_model.project_guidance(self.root, self.writable, 3 * self.cfg["local_context_budget"]))
@@ -97,9 +108,11 @@ class Plan:
                 runtime.inspected_images.add(image)
         return runtime
 
-    async def check(self, runtime, changed):
+    async def check(self, runtime, changed, conditions=None):
+        names = self.names if conditions is None else list(dict.fromkeys(c["check"] for c in conditions))
+        conditions = self.conditions if conditions is None else conditions
         receipts = []
-        for name in self.names:
+        for name in names:
             policy = self.config["tools"][name]["sandbox"]
             selected = {path: changed[path] for path in policy["files"] if path in changed}
             check = await runtime.project_tool("controller", name, {}, candidate=selected)
@@ -114,8 +127,8 @@ class Plan:
                     or check["sandbox"]["manifest_sha256"] != sandbox.manifest_digest(
                         policy, self.observed, overrides=selected)):
                 raise UserError("Check receipt does not match the proposal inputs.")
-        rows = criteria.evaluate({"criteria": self.conditions}, receipts, [], {}) if self.conditions else []
-        passed = (len(receipts) == len(self.names) and all(c["status"] == "passed" for c in receipts)
+        rows = criteria.evaluate({"criteria": conditions}, receipts, [], {}) if conditions else []
+        passed = (len(receipts) == len(names) and all(c["status"] == "passed" for c in receipts)
                   and all(row["status"] == "passed" for row in rows))
         runtime.state.update(status="checks_passed" if passed else "checks_failed", finished=now())
         runtime.save()
@@ -129,21 +142,16 @@ def propose(root, cfg, args):
     endpoint = proposal_model.validate_target(cfg, args.model)
     conditions = read_criteria(root, args.criteria) if args.criteria else None
     plan = Plan(root, cfg, args.config, args.workflow, args.write, conditions)
+    if getattr(args, "plan", None):
+        from .execution_plan import execute
+        return execute(plan, args, endpoint)
     instructions = plan.worker["instructions"]
     if plan.conditions:
         instructions += "\nCheck criteria " + json.dumps(plan.conditions, ensure_ascii=False)
     model_args = (plan.files, plan.writable, instructions)
     if args.prepare_only:
         prompt = proposal_model.build_prompt(plan.root, cfg, args.goal, *model_args)
-        tools = plan.config["tools"]
-        return {"status": "preview", "model": args.model, "endpoint": endpoint,
-                "write": plan.writable, "source": list(plan.files), "workflow": plan.name,
-                "guidance": list(json.loads(prompt)["project_guidance"]),
-                "commands_approved": trust_status(plan.root, plan.config)["trusted"],
-                "checks": [{"tool": key, "argv": [redact(arg) for arg in tools[key]["argv"]],
-                            "timeout_seconds": tools[key]["timeout_seconds"], **tools[key]["sandbox"]}
-                           for key in plan.names],
-                "criteria": plan.conditions, "limits": sandbox.LIMITS}
+        return plan.preview(args.model, endpoint, json.loads(prompt)["project_guidance"])
 
     ident = new_id()
     folder = state_dir(plan.root) / "proposals" / ident
@@ -153,11 +161,17 @@ def propose(root, cfg, args):
         edits, usage = proposal_model.plan_edits(plan.root, cfg, args.goal, args.model, *model_args,
                                                 timeout=plan.remaining())
     plan.fresh()
+    changed, writer = run_edits(plan, runtime, edits)
+    return finish(plan, runtime, args, edits, changed, writer, usage)
+
+
+def run_edits(plan, runtime, edits):
+    folder = runtime.folder
     expected = proposal_patch.replay(plan.files, plan.writable, edits)
     writer_dir = folder / "writer"
     writer_dir.mkdir()
     writer = {}
-    changed = sandbox.run_writer(plan.root, ident, plan.writer, plan.observed, writer_dir,
+    changed = sandbox.run_writer(plan.root, folder.name, plan.writer, plan.observed, writer_dir,
                                  min(plan.writer["timeout_seconds"], plan.remaining()),
                                  runtime.stop, writer, runtime.inspected_images, writable=plan.writable, edits=edits)
     if (changed != expected or not writer.get("completed")
@@ -165,6 +179,12 @@ def propose(root, cfg, args):
             or writer.get("manifest_sha256") != sandbox.manifest_digest(plan.writer["sandbox"], plan.observed)):
         raise UserError("Docker output disagrees with the independently replayed edits.")
     plan.fresh()
+    return changed, writer
+
+
+def finish(plan, runtime, args, edits, changed, writer, usage, **extra):
+    folder = runtime.folder
+    ident = folder.name
     patch = proposal_patch.make_patch(plan.files, changed)
     proposal_patch.check_patch(plan.root, patch)
     patch_file = folder / "candidate.patch"
@@ -174,11 +194,24 @@ def propose(root, cfg, args):
     report = {"id": ident, "created": now(), "status": "proposed" if result["checks_passed"] else "checks_failed",
               "config": plan.path, "workflow": plan.name, "goal": args.goal, "model": args.model, "usage": usage,
               "conditions": plan.conditions, "write": plan.writable, "changed": sorted(changed), "base": plan.binding,
-              "patch_sha256": digest(patch), "writer": writer, **result}
+              "patch_sha256": digest(patch), "writer": writer, **result, **extra}
     write_json(folder / "proposal.json", dict(report, edits=edits))
     if result["checks_passed"]:
         report["approval_sha256"] = digest(_artifact(folder, "proposal.json", 8 * 1024 * 1024))
     return dict(report, patch=str(patch_file))
+
+
+def verify_receipts(folder, checks):
+    for saved in checks:
+        if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}", saved["call_id"]):
+            raise UserError("Invalid proposal receipt ID.")
+        directory = folder / "loop" / "tools" / saved["call_id"]
+        if any(is_link(p) for p in [folder, directory, directory.parent, directory.parent.parent]):
+            raise UserError("Refusing linked proposal receipts.")
+        receipt = json.loads(_artifact(directory, "result.json", 2 * 1024 * 1024))
+        if (not isinstance(receipt, dict) or receipt.pop("receipt_sha256", None) != saved["receipt_sha256"]
+                or fingerprint(receipt) != saved["receipt_sha256"]):
+            raise UserError("A reviewed check receipt changed. Prepare a new proposal.")
 
 
 def apply_proposal(root, cfg, ident, approval):
@@ -197,16 +230,12 @@ def apply_proposal(root, cfg, ident, approval):
     plan = Plan(root, cfg, report["config"], report["workflow"], report["write"], report["conditions"])
     if plan.binding != report["base"]:
         raise UserError("The reviewed checkout, guidance or configuration changed. Prepare a new proposal.")
-    for saved in report["checks"]:
-        if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}", saved["call_id"]):
-            raise UserError("Invalid proposal receipt ID.")
-        directory = folder / "loop" / "tools" / saved["call_id"]
-        if any(is_link(p) for p in [directory, directory.parent, directory.parent.parent]):
-            raise UserError("Refusing linked proposal receipts.")
-        receipt = json.loads(_artifact(directory, "result.json", 2 * 1024 * 1024))
-        if (not isinstance(receipt, dict) or receipt.pop("receipt_sha256", None) != saved["receipt_sha256"]
-                or fingerprint(receipt) != saved["receipt_sha256"]):
-            raise UserError("A reviewed check receipt changed. Prepare a new proposal.")
+    verify_receipts(folder, report["checks"])
+    for step in report.get("steps", []):
+        for attempt in step["history"]:
+            if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}", attempt["folder"]):
+                raise UserError("Invalid step attempt ID.")
+            verify_receipts(folder / attempt["folder"], attempt["checks"])
     changed = proposal_patch.replay(plan.files, plan.writable, report["edits"])
     patch = proposal_patch.make_patch(plan.files, changed)
     if digest(patch) != report["patch_sha256"] or patch != _artifact(folder, "candidate.patch", 2 * 1024 * 1024):

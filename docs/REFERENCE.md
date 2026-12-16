@@ -19,7 +19,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `agents init` | Attach portable managed agent definitions to the exact selected project directory. |
 | `agents list` / `agents validate` | Inspect roles, tools, workflow limits and optional runtime availability without launching agents. |
 | `agents trust [--config PATH]` | Review and approve the project's commands and MCP servers, including [Docker checks](#run-a-disposable-docker-check). |
-| `agents propose GOAL --model MODEL --write FILE [--workflow default] [--config PATH] [--criteria FILE] [--prepare-only]` | [Propose an isolated edit](#propose-an-isolated-edit) and test the candidate in Docker. Repeat `--write` for each permitted file. |
+| `agents propose GOAL --model MODEL --write FILE [--workflow default] [--config PATH] [--criteria FILE] [--plan auto or FILE] [--prepare-only]` | [Propose an isolated edit](#propose-an-isolated-edit) and test the candidate in Docker. Repeat `--write` for each permitted file. [Execute a plan](#execute-a-plan) with `--criteria` and `--plan`. |
 | `agents apply-proposal ID --approve SHA256` | Recheck the reviewed proposal and apply it to the working tree without staging or committing. |
 | `agents run GOAL [--workflow default] [--config PATH] [--prepare-only]` | Run the selected workflow: worker/check/reviewer feedback, or a swarm. |
 | `agents run GOAL --deliverable TEXT --boundary TEXT --criteria FILE` | [Link acceptance criteria to evidence](#link-acceptance-criteria-to-evidence) in a planned feedback workflow. |
@@ -184,6 +184,61 @@ Use a trusted Ollama server on loopback with an installed local model. Ollama ru
 Glass uses the first check's image and files for the disposable writer, independently replays the edits and compares the bytes. Each check runs in a fresh container with its own selected files and matching edits. Containers have no network or checkout mount. There is no fallback to host execution. Ordinary `agents run`, `agents ask` and `agentctl verify` keep their existing behavior.
 
 Glass returns an approval digest only when all checks and criteria pass. Before applying, Glass revalidates command trust, the source snapshot, guidance, configuration, patch and check receipts. It reruns the checks without another model call. If a recheck fails, the source stays unchanged. Changes to the source, guidance or agent configuration require a new proposal. You can apply a proposal once. The edits stay unstaged.
+
+## Execute a plan
+**Run one isolated patch through a graph of smaller tasks.** Use the [example project above](#propose-an-isolated-edit) after step 3, before changing `src/value.py`. Keep the same Bash terminal and installed Ollama model. Each criterion must name a required Docker check.
+
+1. Preview an automatic plan. This reads the project and validates the graph without model calls, Docker or project commands.
+
+~~~sh
+agentctl agents propose "Make increment add one" --model "$model" --write src/value.py \
+  --criteria .agentctl/criteria.json --plan auto --prepare-only
+~~~
+
+Automatic planning groups criteria by the files their commands receive. Checks that cannot see any writable file run first as prerequisites. One writer handles the remaining criteria. The controller builds this graph from the approved manifests without asking the model to decide permissions.
+
+2. For more control, save a JSON array in the project. This example adds a separate read-only inspection after the edit. It deliberately runs the same check again to demonstrate a dependency.
+
+~~~sh
+cat > .agentctl/steps.json <<'JSON'
+[
+  {"id":"fix","goal":"Fix increment","read":["src/value.py","check.py"],
+   "write":["src/value.py"],"criteria":["AC"],"attempts":2},
+  {"id":"inspect","goal":"Check the result","needs":["fix"],"criteria":["AC"]}
+]
+JSON
+agentctl agents propose "Make increment add one" --model "$model" --write src/value.py \
+  --criteria .agentctl/criteria.json --plan .agentctl/steps.json --prepare-only
+~~~
+
+3. Review scope, file lists, command arguments and images. Run `agentctl agents trust` if these commands still need approval. Execute **one** plan. Substitute `auto` for the file to use the automatic version.
+
+~~~sh
+agentctl agents propose "Make increment add one" --model "$model" --write src/value.py \
+  --criteria .agentctl/criteria.json --plan .agentctl/steps.json
+~~~
+
+4. Open **Plans** in the project dashboard and expand **Evidence**. A waiting step needs its predecessors to pass. A blocked step gives the reason work stopped. The example below uses scripted responses. Its first command exited successfully but reported zero tests, so the worker had to retry.
+
+![Two attempts at the fix, one dependent inspection, and combined checks. The first attempt missed the test requirement.](task-graph.png)
+
+5. Review the combined patch and check records. Only a `proposed` result provides `approval_sha256`. Use the [separate apply command](#propose-an-isolated-edit) if you approve. Application validates the saved step receipts and repeats all required checks without another model call.
+
+### Plan rules
+
+| Field | Meaning |
+| --- | --- |
+| `id` and `goal` | Unique ID beginning with a letter, up to 40 letters, digits, underscores or hyphens. Supply a short, specific goal of up to 500 characters. |
+| `needs` | IDs that must pass first. Defaults to an empty list. Cycles and unknown IDs block dispatch. |
+| `criteria` | One or more existing check criterion IDs. The graph must cover all criteria. Each writable file must appear in a linked check's manifest. |
+| `write` and `read` | A writer can edit a subset of `--write` within the workflow scope. Each file has at most one writer. Model input defaults to the first check's manifest. Narrow `read` to select source files, including all of that step's writable files. Project guidance and instructions still apply. Docker checks always receive their approved manifests. |
+| `attempts` | Total attempts including the first. Writers default to two, with a maximum of three. Omit `write` to run a controller check once without a model. |
+
+Use 1–12 steps in a regular UTF-8 JSON file up to 64 KiB. At least one step must write. The entire patch shares the 12-edit limit and one deadline. Glass checks the maximum planned model calls, check calls including combined verification, and per-step attempts against configured workflow limits before dispatch.
+
+**How retries work.** A failed criterion sends the writer a bounded summary of its previous edits, command exit codes and test counts. It retries from the step's original inputs. A repeated failed candidate stops before another container starts. Invalid edits, permission changes or infrastructure failures stop the affected work. The controller preserves passed steps within the run and holds their blocked dependents. Only independent read-only checks overlap, at most two at once.
+
+**Where to look.** `.agentctl/proposals/ID/progress.json` records the last saved graph, attempts, elapsed time, model calls and retries. Each attempt has its own folder with check receipts. The dashboard lists up to ten recent plans among the latest fifty proposal folders. This is a record of execution. An interrupted plan has no automatic continuation. Inspect the saved work before starting a new proposal. Ordinary `agents run` and single-request `agents propose` behavior stay unchanged.
 
 ## Recover an interrupted feedback run
 

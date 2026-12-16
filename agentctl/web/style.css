@@ -734,3 +734,23 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); -webkit-backdrop-filter: blur(
 .skill-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 6px 0; }
 #skill-results { display: block; margin-top: 8px; }
 #connections-content > .connection-card { margin-top: 16px; }
+
+/* Isolated proposal dependencies, with the same order in text and on the map. */
+.plan-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+#plan-picker { max-width:100%; width:auto; }
+#plan-graph { padding:clamp(14px, 3vw, 32px); overflow-wrap:anywhere; }
+#plan-graph h2 { margin:0; font-size:1.35rem; }
+.plan-note { padding:12px; border-left:3px solid var(--accent); background:var(--glass-weak); }
+.plan-scroll { overflow:auto; margin:18px 0; }
+.plan-lanes { display:flex; gap:52px; width:max-content; position:relative; padding:5px 0; }
+.plan-lanes svg { position:absolute; inset:0; width:100%; height:100%; stroke:var(--accent); fill:none; stroke-width:1.6; pointer-events:none; }
+.plan-lane { display:grid; align-content:center; gap:16px; width:min(288px, 71vw); }
+.plan-card { position:relative; background:var(--bg-lift); border:1px solid var(--glass-edge); border-radius:14px; padding:16px; line-height:1.5; }
+.plan-card .muted, .plan-check { font-size:.83rem; }
+.plan-card details { margin-top:14px; border-top:1px solid var(--glass-line); padding-top:10px; font-size:.86rem; }
+.plan-card summary { cursor:pointer; color:var(--accent-2); }
+.plan-card details strong { display:block; margin-top:8px; }
+.plan-check { font-family:monospace; padding:4px 0; }
+#plan-graph .passed, #plan-graph .proposed, #plan-graph .applied { color:#78e6b4; }
+#plan-graph .blocked, #plan-graph .checks_failed, .plan-gap { color:#ffac95; }
+#plan-graph .retrying { color:#f6c16f; }
