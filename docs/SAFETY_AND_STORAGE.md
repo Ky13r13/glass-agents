@@ -2,7 +2,7 @@
 
 Glass runs under your OS account. A project folder limits Glass's own file tools and scanner. Other processes may have access to anything that account or their provider sandbox can read. To keep an agent away from personal files, use a VM or a separate non-admin OS account that cannot read them, and give it a dedicated project folder containing only the files it needs.
 
-Check the resolved project path under **Connections → Storage** before launching. Command-line project discovery can resolve a subfolder to an initialized ancestor or Git root. The Windows browser folder picker opens the selected folder directly.
+Check the resolved project path under **Connections → Storage** before launching. Command-line project discovery can resolve a subfolder to an initialized ancestor or Git root. On macOS and Windows, the browser folder picker opens the selected folder directly.
 
 ## Choose where work runs
 
@@ -37,21 +37,21 @@ Schedules use the same runtime permissions as manual runs. Before executing, Gla
 
 **Proposal records need separate cleanup.** The files under `.agentctl/proposals/ID/` can include original and edited source, a patch, receipts and an application record. Run-history retention leaves them in place. Keep the original records while reviewing or applying a proposal.
 
-| Data | Linux | Windows |
+| Data | macOS and Linux | Windows |
 | --- | --- | --- |
 | Installed launcher and code | `~/.local/bin/agentctl` by default. A linked install reads the original checkout. A standalone install puts the code in the launcher file. | `%LOCALAPPDATA%\Glass\venv\`, with `Scripts\agentctl.exe` on the user PATH. The installer adds **Glass.lnk** under the user's Start menu Programs folder. |
 | User settings and trust | `${XDG_CONFIG_HOME:-$HOME/.config}/glass/` | `%APPDATA%\glass\` |
 | Project state | `<project>/.agentctl/` | `<project>\.agentctl\` |
-| Scheduled tasks | systemd user units in `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/`. Service diagnostics can also appear in the user journal. | Windows Task Scheduler entries under the root task folder. Windows maintains its own task status and history. |
+| Scheduled tasks | No Glass schedule registration on macOS. Linux uses systemd user units in `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/`. Service diagnostics can also appear in the user journal. | Windows Task Scheduler entries under the root task folder. Windows maintains its own task status and history. |
 
 `GLASS_CONFIG_HOME` overrides the Glass user settings directory on both systems. That directory holds executable settings, command approvals, and `schedules/` with schedule settings and the latest result.
 
-Project setup can create a root `AGENTS.md`. Inside `.agentctl`, Glass keeps settings, definitions, SQLite run history, the dashboard queue, handoffs, locks, and per-run folders. Each `runs/<id>/` can contain `PACKET.md`, `manifest.json`, `launch.json`, `events.jsonl`, `stderr.log`, and `answer.md`. Managed runs can also save tool inputs, results, and messages under `loop/`. On Linux, new run directories are created with owner-only permissions. On Windows, access depends on the directory ACLs. Keep sensitive workspaces out of shared or automatically synced folders unless that sharing is intended.
+Project setup can create a root `AGENTS.md`. Inside `.agentctl`, Glass keeps settings, definitions, SQLite run history, the dashboard queue, handoffs, locks, and per-run folders. Each `runs/<id>/` can contain `PACKET.md`, `manifest.json`, `launch.json`, `events.jsonl`, `stderr.log`, and `answer.md`. Managed runs can also save tool inputs, results, and messages under `loop/`. On macOS and Linux, new run directories are created with owner-only permissions. On Windows, access depends on the directory ACLs. Keep sensitive workspaces out of shared or automatically synced folders unless that sharing is intended.
 
 Drafts and demo workspaces use the OS temporary directory. Pip and Python can maintain their own install caches. Claude, Codex, OpenCode, and Ollama can keep additional credentials, session history, diagnostics, or model data in their own locations.
 
 ## Uninstall
 
-Open **Connections → Storage → Uninstall Glass** in an installer-managed copy and confirm. Glass waits for you to finish active work, removes its registered schedules for the current Glass profile, and closes the dashboard. Linux removes the launcher. Windows removes the Glass virtual environment, Start menu shortcut, and its user PATH entry.
+Open **Connections → Storage → Uninstall Glass** in an installer-managed copy and confirm. Glass waits for you to finish active work, removes its registered schedules for the current Glass profile, and closes the dashboard. macOS and Linux remove the installed launcher. Windows removes the Glass virtual environment, Start menu shortcut, and its user PATH entry.
 
-Project files, run history, Glass settings, and provider sign-ins remain available. For Linux checkouts run directly from source, there is no installed launcher to remove. If you installed the package with pip, use the same Python environment to remove `agentctl-workspace`.
+Project files, run history, Glass settings, and provider sign-ins remain available. For macOS and Linux checkouts run directly from source, there is no installed launcher to remove. If you installed the package with pip, use the same Python environment to remove `agentctl-workspace`.

@@ -26,13 +26,13 @@
         <p>The installer creates a shared Glass virtual environment for your Windows account. Keep the Glass console open while using the dashboard.</p>
       </div>
       <div>
-        <h3>Linux</h3>
+        <h3>macOS and Linux</h3>
         <ol>
           <li>Install Python 3.11 or later and extract or clone Glass.</li>
-          <li>From the Glass source folder, run <code>bash install.sh --link</code>. Add <code>~/.local/bin</code> to your PATH if needed.</li>
-          <li>From your project folder, run <code>agentctl dashboard</code>. You can also run <code>agentctl -C /path/to/project dashboard</code>.</li>
+          <li>On macOS, run <code>bash "Open Glass.command"</code> from the Glass folder. Choose your project in the browser.</li>
+          <li>On Linux, run <code>bash install.sh --link</code> in the Glass folder. Add <code>~/.local/bin</code> to PATH and run <code>agentctl dashboard</code> in your project.</li>
         </ol>
-        <p>The Linux installer uses your existing Python. The command can resolve a subfolder to a Glass project or Git root.</p>
+        <p>With the CLI installed, use <code>agentctl -C /path/to/project dashboard</code> to open a project directly.</p>
       </div>
     </div>
     <p>Glass initializes the open project automatically. <code>agentctl init</code> creates project files. Python dependency setup is separate. To try the UI without a model or account, run <code>agentctl dashboard --demo</code>.</p>
@@ -42,7 +42,7 @@
     <h2>Connect a runtime</h2>
     <ul>
       <li><strong>Codex and OpenCode.</strong> Install and sign in to your CLI first. In <strong>Connections</strong>, set its executable path if Glass cannot find it. <strong>Check CLI</strong> checks the executable and version.</li>
-      <li><strong>Claude Agent SDK.</strong> Sign in to Claude Code under the account running Glass. The Windows installer includes the SDK. On Linux, run <code>python3 -m pip install ".[agents]"</code> from the Glass source folder in a virtual environment, then launch Glass using that environment.</li>
+      <li><strong>Claude Agent SDK.</strong> Sign in to Claude Code under the account running Glass. The Windows installer includes the SDK. On macOS or Linux, run <code>python3 -m pip install ".[agents]"</code> from the Glass source folder in a virtual environment, then launch Glass using that environment.</li>
       <li><strong>Ollama.</strong> Start the local server and install a model. Use <code>agentctl models status</code> to check it. In model selectors, <strong>Load models</strong> queries the selected runtime.</li>
     </ul>
     <p>Hosted runtimes receive the context you submit. Use test data for the first run and check which account or endpoint the runtime actually uses.</p>
@@ -77,7 +77,7 @@
     <ol>
       <li><strong>Check the actual folder.</strong> Confirm the resolved project state path in <strong>Connections → Storage</strong>. Start with a test folder containing only files you intend to share. Keep secrets outside it.</li>
       <li><strong>Confirm the runtime and tools.</strong> Check the executable path in <strong>Connections</strong>. For a saved agent, check its write scope, peers, and assigned project tools in <strong>Teams</strong>. Review MCP servers in the project definitions and approve only commands and servers you trust.</li>
-      <li><strong>Test the OS account.</strong> Using that account in File Explorer or your Linux file manager, confirm it can open a harmless sample inside the project and is denied access to a harmless sample outside the intended boundary. Check the provider's own filesystem and network policy too.</li>
+      <li><strong>Test the OS account.</strong> Using that account in Finder, File Explorer, or your Linux file manager, confirm it can open a harmless sample inside the project and is denied access to a harmless sample outside the intended boundary. Check the provider's own filesystem and network policy too.</li>
       <li><strong>Review one harmless run before scheduling.</strong> Inspect its packet, launch details, activity, output, and files changed. Run the CLI command manually before relying on it unattended. A clean run shows what happened in that test. It cannot establish that future reads are blocked.</li>
     </ol>
     <dl class="docs-workflows">
@@ -94,14 +94,14 @@
     <h2>Find files and logs</h2>
     <p><strong>Connections → Storage</strong> shows paths for this dashboard. Logs can contain source excerpts, task text, raw provider output, and tool results.</p>
     <dl class="docs-workflows">
-      <dt>Project on either OS</dt>
+      <dt>Project on all platforms</dt>
       <dd><code>.agentctl/</code> contains project settings, agent definitions, and history. <code>.agentctl/runs/&lt;id&gt;/</code> can hold <code>PACKET.md</code>, <code>events.jsonl</code>, <code>stderr.log</code>, and <code>answer.md</code>. Setup can also create a root <code>AGENTS.md</code>.</dd>
       <dt>Windows</dt>
       <dd>Glass uses <code>%LOCALAPPDATA%\Glass\venv\</code>, a user PATH entry, and a Start menu shortcut. Settings, approvals, and schedule results live in <code>%APPDATA%\glass\</code> by default. Windows maintains task registration and history.</dd>
-      <dt>Linux</dt>
-      <dd>The default launcher is <code>~/.local/bin/agentctl</code>. Settings, approvals, and schedule results default to <code>~/.config/glass/</code>. Systemd units go under <code>~/.config/systemd/user/</code> by default, with service diagnostics in the user journal.</dd>
+      <dt>macOS and Linux</dt>
+      <dd>The shell installer defaults to <code>~/.local/bin/agentctl</code>. Settings, approvals, and schedule results default to <code>~/.config/glass/</code>. On Linux, systemd units go under <code>~/.config/systemd/user/</code> by default, with service diagnostics in the user journal.</dd>
     </dl>
-    <p><code>GLASS_CONFIG_HOME</code> overrides the settings location on either OS. Linux also honors <code>XDG_CONFIG_HOME</code>. Provider CLIs can keep their own credentials, logs, and models.</p>
+    <p><code>GLASS_CONFIG_HOME</code> overrides the settings location on all platforms. macOS and Linux also honor <code>XDG_CONFIG_HOME</code>. Provider CLIs can keep their own credentials, logs, and models.</p>
     <p>Use <strong>History → Manage logs</strong> to see artifact size, open the run folder, delete selected finished runs, or set a retention period. Cleanup runs before dashboard or scheduled tasks start. It preserves project files, handoffs, and provider logs.</p>
   </section>
 
@@ -110,7 +110,7 @@
     <ol>
       <li>Wait for active runs, checks, and drafts to finish.</li>
       <li>In an installer-managed copy, open <strong>Connections → Storage → Uninstall Glass</strong> and confirm.</li>
-      <li>Check the terminal for the result. Glass unregisters its schedules. Linux removes the launcher. Windows removes the Glass virtual environment, shortcut, and user PATH entry.</li>
+      <li>Check the terminal for the result. Glass unregisters its schedules. macOS and Linux remove the installed launcher. Windows removes the Glass virtual environment, shortcut, and user PATH entry.</li>
     </ol>
     <p>Uninstall keeps projects, logs, Glass settings, and provider sign-ins. For pip installs, run <code>python -m pip uninstall agentctl-workspace</code> in the environment where you installed it. If you run directly from a source folder, closing the dashboard stops it.</p>
   </section>

@@ -4,7 +4,7 @@
 
 Use this guide for individual tasks. For a first run without a provider, [try the scripted demo](QUICKSTART.md).
 
-- [Install on Linux or WSL](#install) or [set up Windows](WINDOWS_SETUP.md)
+- [Install on Linux or WSL](#install), [set up macOS](MACOS_SETUP.md) or [set up Windows](WINDOWS_SETUP.md)
 - [Prepare context and hand off a task](#your-daily-process)
 - [Run a check and inspect the evidence](#scripted-runs-and-evidence)
 - [Find generated files](#what-gets-created) and [understand context selection](#context-selection)

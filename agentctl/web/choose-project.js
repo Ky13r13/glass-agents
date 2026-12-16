@@ -22,7 +22,7 @@ browse.addEventListener('click', async () => {
   if (choosing || opening) return;
   const originalPath = folder.value;
   choosing = browse.disabled = true;
-  projectStatus.textContent = 'Choose a folder in the Windows dialog or paste its path here.';
+  projectStatus.textContent = 'Choose a folder in the dialog or paste its path here.';
   try {
     const result = await projectRequest('browse', originalPath);
     if (!opening) {

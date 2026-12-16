@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import tempfile
 import time
 import uuid
@@ -18,7 +19,22 @@ from .recovery import fingerprint
 LIMITS = "1 CPU, 512 MiB RAM, 64 processes, 64 MiB workspace, 16 MiB temporary storage"
 MAX_INPUT_BYTES = 16 * 1024 * 1024
 MAX_WRITABLE_BYTES = 256 * 1024
-LOCAL_ENGINE = "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
+
+
+def _local_engine():
+    if sys.platform == "darwin":
+        # Docker Desktop's system-wide socket link is optional on macOS.
+        socket = Path.home() / ".docker/run/docker.sock"
+        try:
+            if socket.is_socket():
+                return "unix://" + str(socket)
+        except OSError:
+            # A restricted home directory must not prevent unrelated CLI use.
+            pass
+    return "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
+
+
+LOCAL_ENGINE = _local_engine()
 
 # Run as PID 1 in the approved Linux Python image. The alarm survives loss of
 # the launcher. Exiting PID 1 terminates descendants, and Docker removes the

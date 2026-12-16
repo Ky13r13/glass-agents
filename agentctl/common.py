@@ -41,7 +41,7 @@ DEFAULTS = {
     "local_num_predict": 512,
 }
 
-CONFIG_TEXT = '''# agentctl 0.1 -- Linux / GTX 1050 Ti 4 GB starting profile.
+CONFIG_TEXT = '''# Glass project settings
 # Budgets are approximate prompt estimates, not model or billing limits.
 context_budget = 6000
 local_context_budget = 1200

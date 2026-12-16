@@ -114,7 +114,7 @@ def open_folder(root):
     if sys.platform == "win32":
         os.startfile(str(folder))
     else:
-        executable = shutil.which("xdg-open")
+        executable = "/usr/bin/open" if sys.platform == "darwin" else shutil.which("xdg-open")
         if not executable:
             raise UserError("Open the run folder in your file manager using the displayed path.")
         subprocess.Popen([executable, str(folder)], cwd=Path.home(), stdin=subprocess.DEVNULL,

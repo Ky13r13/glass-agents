@@ -120,7 +120,7 @@ send(method='turn/completed', params=dict(threadId='t', turn=dict(id='turn', sta
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
 
     def test_linked_command_uses_current_checkout_from_another_directory(self):
         source = self.root / "glass checkout"
@@ -134,7 +134,7 @@ send(method='turn/completed', params=dict(threadId='t', turn=dict(id='turn', sta
         launch = self.root / "bin" / "agentctl"
         subprocess.run([sys.executable, str(installer), "--link", "--output", str(launch)],
                        check=True, capture_output=True)
-        if sys.platform.startswith("linux"):
+        if sys.platform.startswith("linux") or sys.platform == "darwin":
             from agentctl.uninstall import installation
             with patch.object(sys, "argv", [str(launch)]):
                 self.assertEqual(installation(), launch)
@@ -145,7 +145,7 @@ send(method='turn/completed', params=dict(threadId='t', turn=dict(id='turn', sta
                                     check=True, capture_output=True, text=True)
             self.assertEqual(result.stdout.strip(), message)
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux installed launcher")
+    @unittest.skipUnless(sys.platform.startswith("linux") or sys.platform == "darwin", "POSIX installed launcher")
     def test_installed_dashboard_uninstalls_only_after_authenticated_confirmation(self):
         import re
         import select

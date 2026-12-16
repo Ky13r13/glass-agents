@@ -7,6 +7,7 @@
 1. On Linux, open the [full suite](../.github/workflows/linux-tests.yml). Read the final unittest summary and the reasons for any skips.
 2. In the same job, expand **Run disposable Docker checks**. The first test pass skips live container tests. This step supplies a pinned image and runs them separately.
 3. On Windows, check both Python 3.11 and 3.x in the [smoke test matrix](../.github/workflows/windows-smoke.yml). These jobs exercise selected portable workflows.
+4. On macOS, check the [Apple silicon and Intel jobs](../.github/workflows/macos-smoke.yml). They exercise the launcher, installer, CLI, offline feedback demo and portable tests. The native dialogs are mocked. To check them manually, [open a project](MACOS_SETUP.md#open-a-project), cancel the first selection, then choose a project with spaces in its path and open the run folder in Finder.
 
 ## Find the evidence
 

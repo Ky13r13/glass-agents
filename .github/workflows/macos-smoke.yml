@@ -1,0 +1,51 @@
+name: macOS smoke tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check the source launcher and standalone install
+        run: |
+          test -x "./Open Glass.command"
+          "./Open Glass.command" --help
+          python3 -c 'from agentctl.dashboard_macos import _FOLDER_DIALOG; print(_FOLDER_DIALOG)' > "$RUNNER_TEMP/picker.applescript"
+          osacompile -o "$RUNNER_TEMP/picker.scpt" "$RUNNER_TEMP/picker.applescript"
+          bash install.sh --output "$RUNNER_TEMP/Glass Tools/agentctl"
+          cd "$RUNNER_TEMP"
+          "./Glass Tools/agentctl" --version
+          "./Glass Tools/agentctl" doctor > doctor.json
+          python3 - <<'PY'
+          import json, platform
+          with open("doctor.json") as report:
+              info = json.load(report)
+          assert info["architecture"] == platform.machine()
+          assert info["ram_gib"] > 0
+          PY
+      - run: python3 -m pip install '.[agents]'
+      - name: Check the installed CLI and offline worker from outside the checkout
+        run: |
+          cd "$RUNNER_TEMP"
+          agentctl agents demo --output "$RUNNER_TEMP/Glass demo"
+          grep -q verified "Glass demo/note.txt"
+      - name: Test Mac integration, dashboard, processes and project scanning
+        env:
+          PYTHONPATH: tests
+        run: |
+          python3 -m unittest -v test_macos test_portable_runtime test_project_scan test_dashboard.BrowserLaunch test_dashboard.DashboardWorkspace.test_project_picker_initializes_only_the_confirmed_folder

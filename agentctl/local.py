@@ -5,6 +5,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,10 +57,32 @@ class Ollama:
                 "eval_duration_ns": response.get("eval_duration"), "total_duration_ns": response.get("total_duration")}
 
 
-def doctor(cfg):
-    result = {"os": platform.platform(), "python": platform.python_version(),
-              "tools": {x: shutil.which(x) for x in [cfg["codex_bin"], "git", "ollama", "nvidia-smi"]},
-              "notes": []}
+def _mac_hardware(result):
+    result["architecture"] = platform.machine()
+    memory = run_command(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=5)
+    result["ram_gib"] = None
+    if memory and memory.returncode == 0 and memory.stdout.strip().isdigit():
+        result["ram_gib"] = round(int(memory.stdout) / 1024 ** 3, 2)
+    displays = run_command(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"], timeout=10)
+    if displays and displays.returncode == 0:
+        try:
+            info = json.loads(displays.stdout)
+        except ValueError:
+            info = {}
+        cards = info.get("SPDisplaysDataType") if isinstance(info, dict) else None
+        if isinstance(cards, list):
+            for card in cards:
+                if isinstance(card, dict):
+                    name = card.get("sppci_model") or card.get("_name")
+                    if isinstance(name, str) and name:
+                        result["gpus"].append({"name": name})
+    if not result["gpus"]:
+        result["notes"].append("macOS display information was unavailable.")
+    if result["architecture"] == "arm64":
+        result["notes"].append("Apple silicon shares memory between CPU and GPU. Check local model placement with ollama ps.")
+
+
+def _host_hardware(result):
     try:
         mem = Path("/proc/meminfo").read_text()
         result["ram_gib"] = round(int(re.search(r"MemTotal:\s+(\d+)", mem).group(1)) / 1024 ** 2, 2)
@@ -67,7 +90,6 @@ def doctor(cfg):
     except (OSError, AttributeError):
         result["ram_gib"] = None
     p = run_command(["nvidia-smi", "--query-gpu=name,memory.total,memory.free,driver_version", "--format=csv,noheader,nounits"])
-    result["gpus"] = []
     if p and p.returncode == 0:
         for line in p.stdout.decode().splitlines():
             parts = [s.strip() for s in line.split(",")]
@@ -89,6 +111,18 @@ def doctor(cfg):
                         pass
     else:
         result["notes"].append("No working NVIDIA telemetry detected. Confirm `nvidia-smi` on the host before assuming GPU inference.")
+
+
+def doctor(cfg):
+    tools = [cfg["codex_bin"], "git", "ollama"]
+    if sys.platform != "darwin":
+        tools.append("nvidia-smi")
+    result = {"os": platform.platform(), "python": platform.python_version(),
+              "tools": {x: shutil.which(x) for x in tools}, "gpus": [], "notes": []}
+    if sys.platform == "darwin":
+        _mac_hardware(result)
+    else:
+        _host_hardware(result)
     p = run_command([cfg["codex_bin"], "--version"])
     result["codex_version"] = p.stdout.decode().strip() if p and p.returncode == 0 else None
     try:

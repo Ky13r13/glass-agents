@@ -65,7 +65,7 @@ Read-Host 'Press Enter to close'
 
 
 def installation():
-    """Identify a launcher made by our installers, including custom Linux output paths."""
+    """Identify a launcher made by our installers, including custom POSIX output paths."""
     if sys.platform == "win32":
         local = os.environ.get("LOCALAPPDATA")
         if not local:
@@ -76,7 +76,7 @@ def installation():
                 is_link(path) for path in (venv.parent, venv, exe.parent, exe)):
             return venv
         return None
-    if not sys.platform.startswith("linux"):
+    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
         return None
     path = Path(sys.argv[0]).absolute()
     if not path.is_file() or is_link(path):
@@ -98,6 +98,9 @@ def installation():
 
 
 def remove_schedules():
+    if sys.platform == "darwin":
+        # Glass has never registered macOS jobs with either legacy scheduler.
+        return
     directory = user_config_dir().absolute() / "schedules"
     identifiers = []
     for path in sorted(directory.glob("*.json")):

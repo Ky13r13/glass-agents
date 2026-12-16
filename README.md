@@ -20,12 +20,15 @@ From the downloaded Glass folder, use Python 3.11 or newer. Choose one command.
 | Platform | Command |
 | --- | --- |
 | Windows | `py -m agentctl dashboard --demo` |
+| [macOS](docs/MACOS_SETUP.md) | `bash "Open Glass.command" --demo` |
 | Linux or WSL | `python3 -m agentctl dashboard --demo` |
 | Glass already installed | `agentctl dashboard --demo` |
 
 This opens a temporary workspace with two simulated tasks. Select one under **Runs** and open **Results**. Stop the server with **Ctrl+C**. To reproduce the two-round review above, [run the feedback demo](docs/QUICKSTART.md).
 
 ## Use your own repository
+
+On a Mac, open **Open Glass.command** in Finder or run `bash "Open Glass.command"` from the Glass folder. Choose the project in your browser. [Mac setup](docs/MACOS_SETUP.md) includes the optional managed team dependencies.
 
 1. [Install Glass](docs/README.md#use-glass) and connect your chosen runtime.
 2. [Define one small task](docs/REFERENCE.md#link-acceptance-criteria-to-evidence) and choose how you will check each requirement.

@@ -863,7 +863,10 @@ class DashboardServer(ThreadingHTTPServer):
         return {"ok": True}
 
     def browse_project(self):
-        from .dashboard_windows import choose_folder
+        if sys.platform == "darwin":
+            from .dashboard_macos import choose_folder
+        else:
+            from .dashboard_windows import choose_folder
         if not self.folder_dialog.acquire(blocking=False):
             raise UserError("A folder picker is already open.")
         try:
@@ -1153,7 +1156,7 @@ def serve_dashboard(root, port=8765, open_browser=True, demo=False):
         try:
             server = listen(port)
         except OSError as exc:
-            if port != 8765 or sys.platform != "win32" or exc.errno not in (errno.EADDRINUSE, errno.EACCES):
+            if port != 8765 or sys.platform not in {"win32", "darwin"} or exc.errno not in (errno.EADDRINUSE, errno.EACCES):
                 raise
             server = listen(0)
             print(f"Port 8765 is unavailable. Using port {server.server_port} for this dashboard.", flush=True)
