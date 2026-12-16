@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from itertools import count
 import json
+import os
 import re
 from pathlib import Path
 import threading
@@ -26,7 +27,11 @@ from .plan_repair import (BLOCK_INSTRUCTIONS, BUILD_CLAIMS, REPAIR_OUTPUT, PlanB
 from .review_policy import MAINTAINABILITY_REVIEW
 from .run_access import read_operator_scope, validate_agent_access
 from .skills import CATALOG, ECC, read_skill, read_skill_page
-from .tool_broker import CALL_CHAIN, ActionGuard
+from .tool_broker import CALL_CHAIN, MAX_REQUEST_BYTES, ActionGuard
+
+
+HOST_ENV = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC",
+            "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "VIRTUAL_ENV")
 
 
 def steps(limit):
@@ -234,28 +239,33 @@ class AgentRuntime:
         return changes
 
     def tool_definitions(self, actor):
-        agent = self.agent_spec(actor)
+        catalog = self.tool_catalog(self.agent_spec(actor), self.config["tools"])
+        return {name: (description, schema) for name, (_, description, schema) in catalog.items()}
+
+    @staticmethod
+    def tool_catalog(agent, tools):
+        """Only entries in the active role's catalog may be dispatched."""
         string = {"type": "string"}
         result = {
-            "list_files": ("List scanned project source paths; excludes ignored files and common credential paths.",
+            "list_files": ("READ_ONLY", "List scanned project source paths; excludes ignored files and common credential paths.",
                            object_schema({"query": string})),
-            "read_file": ("Read a bounded project text file.", object_schema({"path": string}, ["path"])),
-            "list_agents": ("List peers you may delegate to or message.", object_schema()),
-            "read_messages": ("Read recent operator and peer messages addressed to you.", object_schema()),
-            "get_tool_result": ("Read recorded evidence for a configured project command.",
+            "read_file": ("READ_ONLY", "Read a bounded project text file.", object_schema({"path": string}, ["path"])),
+            "list_agents": ("READ_ONLY", "List peers you may delegate to or message.", object_schema()),
+            "read_messages": ("READ_ONLY", "Read recent operator and peer messages addressed to you.", object_schema()),
+            "get_tool_result": ("READ_ONLY", "Read recorded evidence for a configured project command.",
                                 object_schema({"call_id": string}, ["call_id"])),
-            "list_tool_results": ("List prior project-command evidence across iterations and managed agents.",
+            "list_tool_results": ("READ_ONLY", "List prior project-command evidence across iterations and managed agents.",
                                   object_schema()),
         }
         if agent["write_scope"]:
-            result["write_file"] = ("Write a UTF-8 project file within your assigned scope.",
+            result["write_file"] = ("SAFE_MUTATION", "Write a UTF-8 project file within your assigned scope.",
                                     object_schema({"path": string, "content": string}, ["path", "content"]))
         if agent["skills"]:
-            result["read_skill"] = ("Load instructions for an assigned skill.",
+            result["read_skill"] = ("READ_ONLY", "Load instructions for an assigned skill.",
                                     object_schema({"name": {"type": "string", "enum": agent["skills"]}}, ["name"]))
             bundled = [name for name in agent["skills"] if name in ECC]
             if bundled:
-                result["read_skill_page"] = ("Read a page of an assigned ECC skill or bundled text resource.",
+                result["read_skill_page"] = ("READ_ONLY", "Read a page of an assigned ECC skill or bundled text resource.",
                     object_schema({"name": {"type": "string", "enum": bundled}, "path": string,
                                    "page": {"type": "integer", "minimum": 1}}, ["name", "path", "page"]))
         if agent["peers"]:
@@ -266,25 +276,27 @@ class AgentRuntime:
                 "task": {"type": ["string", "null"], "description": PEER_TASK_BRIEF},
                 "decision": object_schema(DECISION_FIELDS, list(DECISION_FIELDS)),
             }, ["agent", "task", "decision"])
-            result["call_agent"] = ("Record a delegation decision and run the assigned peer when it is ready.",
+            result["call_agent"] = ("APPROVAL_REQUIRED", "Record a delegation decision and run the assigned peer when it is ready.",
                                     {"type": "object", "properties": with_decision["properties"], "anyOf": [direct, with_decision]})
-            result["send_message"] = ("Send a message to an allowed peer; it is read on its next tool call or invocation.",
+            result["send_message"] = ("SAFE_MUTATION", "Send a message to an allowed peer; it is read on its next tool call or invocation.",
                                       object_schema({"agent": {"type": "string", "enum": agent["peers"]},
                                                      "message": string}, ["agent", "message"]))
         for name in agent["project_tools"]:
-            spec = self.config["tools"][name]
-            result["project_" + name] = (spec["description"], spec["input_schema"])
+            spec = tools[name]
+            result["project_" + name] = ("APPROVAL_REQUIRED", spec["description"], spec["input_schema"])
         return result
 
     async def tool(self, actor, name, args, stack=()):
         self.reserve_tool()
-        definitions = self.tool_definitions(actor)
-        if name not in definitions:
+        catalog = self.tool_catalog(self.agent_spec(actor), self.config["tools"])
+        if not isinstance(name, str) or name not in catalog:
+            self.emit("tool.denied", actor, policy="DENIED")
             raise UserError("Tool is not assigned to this agent.")
-        validate_value(args, definitions[name][1])
+        policy, _, schema = catalog[name]
+        validate_value(args, schema)
         if self.build_active and self.state.get("active_blocker"):
             return {"blocked": self.state["active_blocker"], "instruction": "Finish this call so the lead can repair the step."}
-        self.emit("tool.started", actor, tool=name, input=args)
+        self.emit("tool.started", actor, tool=name, input=args, policy=policy)
         try:
             if name == "list_files":
                 query = args.get("query", "").lower()
@@ -343,9 +355,11 @@ class AgentRuntime:
                 result = {"results": [{**{k: e[k] for k in ("call_id", "tool", "actor", "status")},
                                        "preview": json.dumps(e.get("result"))[:1600]}
                                       for e in self.state["tool_results"].values()]}
-            else:
+            elif name.startswith("project_"):
                 # The outer call has already reserved this project-tool invocation.
                 result = await self.project_tool(actor, name[len("project_"):], args, reserved=True)
+            else:
+                raise UserError("No handler for this managed tool.")
             self.emit("tool.completed", actor, tool=name, result=result)
             return result
         except Exception as exc:
@@ -357,7 +371,8 @@ class AgentRuntime:
     async def project_tool(self, actor, name, args, reserved=False, *, on_receipt=None, candidate=None):
         if not reserved:
             self.reserve_tool()
-        if name not in self.config["tools"] or (actor != "controller" and name not in self.agent_spec(actor)["project_tools"]):
+        assigned = self.workflow["required_checks"] if actor == "controller" else self.agent_spec(actor)["project_tools"]
+        if not isinstance(name, str) or name not in self.config["tools"] or name not in assigned:
             raise UserError("Project command is not assigned to this agent.")
         spec = self.config["tools"][name]
         if candidate is not None and (actor != "controller" or "sandbox" not in spec or self.journal):
@@ -365,20 +380,28 @@ class AgentRuntime:
         isolation = None
         if "sandbox" in spec:
             from .agent_config import validate_sandbox
-            from .trust import require_trust
             validate_sandbox(name, spec)
-            if actor != "controller" or args or name not in self.workflow["required_checks"]:
+            if actor != "controller" or args:
                 raise UserError("Disposable checks require a fixed controller invocation.")
-            require_trust(self.parent.root if self.parent else self.root, self.config)
             isolation = {"backend": "docker", "image": spec["sandbox"]["image"], "completed": False}
         validate_value(args, spec["input_schema"])
         async with self.action_guard.hold():
+            self.budget()
+            if isolation is not None or spec.get("pass_env"):
+                from .trust import require_trust
+                require_trust(self.parent.root if self.parent else self.root, self.config)
+            cwd = self.root / spec["cwd"]
+            if (not cwd.is_dir() or not cwd.resolve().is_relative_to(self.root)
+                    or any(is_link(p) for p in [cwd, *list(cwd.parents)[:len(Path(spec["cwd"]).parts)]])):
+                raise UserError("Project tool cwd must be an existing project directory without symlinks.")
             ident = new_id()
             folder = self.loop_folder / "tools" / ident
-            folder.mkdir(parents=True, exist_ok=False)
             request = {"version": 1, "tool": name, "input": args, "context": spec["context"],
                        "project_root": str(self.root), "output_dir": str(folder)}
-            write_json(folder / "input.json", request)
+            payload = json.dumps(request, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+            if len(payload.encode()) > MAX_REQUEST_BYTES:
+                raise UserError("Project tool request exceeds 4 MiB.")
+
             def argument(text):
                 match = re.fullmatch(r"\{input\.([A-Za-z0-9_.-]+)\}", text)
                 if match:
@@ -396,12 +419,13 @@ class AgentRuntime:
                     return value
                 return text.replace("{project_root}", str(self.root)).replace("{output_dir}", str(folder))
             argv = [argument(s) for s in spec["argv"]]
-            cwd = self.root / spec["cwd"]
-            if not cwd.resolve().is_relative_to(self.root) or any(is_link(p) for p in [cwd, *list(cwd.parents)[:len(Path(spec["cwd"]).parts)]]):
-                raise UserError("Project tool cwd escapes the project or uses a symlink.")
+            if any("\x00" in arg for arg in argv):
+                raise UserError("Project command arguments must not contain NUL.")
+            folder.mkdir(parents=True, exist_ok=False)
+            write_text(folder / "input.json", payload)
             before = snapshot(self.root, self.cfg, include_status=candidate is None)
             target = {"sandbox": isolation} if isolation is not None else {}
-            self.emit("project_tool.started", actor, call_id=ident, tool=name, argv=argv,
+            self.emit("project_tool.started", actor, call_id=ident, tool=name, argv=argv, policy="APPROVAL_REQUIRED",
                       cwd="/workspace" if isolation else str(cwd), **target)
             from .runner import stream_process
             timeout = max(0.05, min(spec["timeout_seconds"], self.deadline - time.monotonic()))
@@ -412,8 +436,10 @@ class AgentRuntime:
                     from .sandbox import run_check
                     return run_check(self.root, self.folder.name, spec, before, folder, timeout, stop,
                                      started, isolation, self.inspected_images, overrides=candidate)
+                names = (*HOST_ENV, *spec.get("pass_env", []))
+                env = {key: os.environ[key] for key in names if key in os.environ}
                 return stream_process(argv, cwd, folder / "input.json", folder, timeout, lambda line: None, stop,
-                                      on_start=started)
+                                      env=env, on_start=started)
             rc, passes = None, None
             try:
                 rc = await run_process_thread(run, self.stop)

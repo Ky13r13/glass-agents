@@ -45,7 +45,9 @@ def add_commands(sub):
     continuity.add_argument("--write-if", metavar="REVISION", help="Write complete sections from stdin if revision matches; use missing to create.")
     trust = commands.add_parser("trust", help="Review and approve the commands this project's agents.json can run.")
     trust.add_argument("--config", help="Agent definition JSON inside this project.")
-    trust.add_argument("--yes", action="store_true", help="Approve without a prompt (for scripts, after reviewing).")
+    approval = trust.add_mutually_exclusive_group()
+    approval.add_argument("--yes", action="store_true", help="Approve without a prompt (for scripts, after reviewing).")
+    approval.add_argument("--dry-run", action="store_true", help="Print declared tool policy and approval status without granting access.")
     for name in ("list", "validate"):
         p = commands.add_parser(name)
         p.add_argument("--config", help="Agent definition JSON inside this project.")
@@ -263,6 +265,18 @@ def dispatch_agents(root, cfg, args):
         from .trust import grant_trust, trust_status
         config, path = load_agents(root, args.config)
         status = trust_status(root, config)
+        if args.dry_run:
+            from .agent_runtime import AgentRuntime, HOST_ENV
+            roles = {}
+            for name, agent in config["agents"].items():
+                catalog = AgentRuntime.tool_catalog(agent, config["tools"])
+                roles[name] = {tool: policy for tool, (policy, _, _) in catalog.items()}
+            output({"path": str(path), "trusted": status["trusted"], "sha256": status["sha256"],
+                    "description": status["description"], "default": "DENIED", "agents": roles,
+                    "host_env": HOST_ENV,
+                    "commands": {name: "APPROVAL_REQUIRED" for name in sorted(config["tools"])},
+                    "mcp_servers": {name: "APPROVAL_REQUIRED" for name in sorted(config["mcp_servers"])}})
+            return 0
         if not status["required"]:
             output({"path": str(path), "trusted": True, "note": "No project tools or MCP servers are defined; nothing to approve."})
             return 0

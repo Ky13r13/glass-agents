@@ -18,7 +18,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 |---|---|
 | `agents init` | Attach portable managed agent definitions to the exact selected project directory. |
 | `agents list` / `agents validate` | Inspect roles, tools, workflow limits and optional runtime availability without launching agents. |
-| `agents trust [--config PATH]` | Review and approve the project's commands and MCP servers, including [Docker checks](#run-a-disposable-docker-check). |
+| `agents trust [--config PATH] [--dry-run]` | [Preview permissions](#preview-managed-tool-permissions) with `--dry-run`. Omit it to review and approve project commands, [Docker checks](#run-a-disposable-docker-check) and MCP servers. |
 | `agents propose GOAL --model MODEL --write FILE [--workflow default] [--config PATH] [--criteria FILE] [--plan auto or FILE] [--prepare-only]` | [Propose an isolated edit](#propose-an-isolated-edit) and test the candidate in Docker. Repeat `--write` for each permitted file. [Execute a plan](#execute-a-plan) with `--criteria` and `--plan`. |
 | `agents apply-proposal ID --approve SHA256` | Recheck the reviewed proposal and apply it to the working tree without staging or committing. |
 | `agents run GOAL [--workflow default] [--config PATH] [--prepare-only]` | Run the selected workflow: worker/check/reviewer feedback, or a swarm. |
@@ -389,7 +389,24 @@ agentctl settings --claude-cli-path ""              # clear
 
 The dashboard's **Connections** page saves to the same file. A project's `.agentctl/config.toml` may still contain the old default lines (`codex_bin = "codex"`), which are ignored. Any other value stops Glass with instructions to move it. `dashboard-settings.json` in a project is no longer read, and `claude_cli_path` in agents.json is rejected.
 
-Project tools (`argv`, `cwd`) and MCP servers in agents.json run only after you approve that exact set for that project folder on this computer. Review and approve with `agentctl agents trust` (or `--yes` in scripts), or with **Teams → Approve these commands** in the dashboard. Approvals are stored in `trusted-commands.json` in the user config directory. Editing instructions, scopes or peers does not need re-approval; changing any command or MCP server does. Configurations without tools or MCP servers need no approval. Approval covers the command line, not the scripts it runs, so review changes to those scripts as you would any project code.
+### Preview managed tool permissions
+
+Run `agentctl agents trust --dry-run` in a project, optionally with `--config FILE`. It prints JSON containing the configured roles, command review, approval digest and current trust status. It never grants trust, starts a model, contacts a server or runs a project tool. A successful preview can report `trusted: false`. Review the commands and the scripts they invoke before granting access.
+
+| Policy | Meaning for Glass-managed tools |
+| --- | --- |
+| `READ_ONLY` | Inspect allowed project text, skills, peers, messages or evidence. |
+| `SAFE_MUTATION` | Send a local peer message or write within an assigned scope. A write can replace existing content. Keep a backup or use version control. |
+| `APPROVAL_REQUIRED` | Delegation uses the peer permissions of the launched role. Project commands and external MCP servers require separate operator trust for this project folder. |
+| `DENIED` | Default for unassigned or unknown tools. Active write scope, schema, path, budget and workflow checks can narrow the preview further. |
+
+Use `agentctl agents trust` (or `--yes` after review in scripts) or **Teams → Approve these commands**. Glass stores approvals in the user config's `trusted-commands.json` and rechecks them when launching a prepared managed run. Changing a command, working directory, MCP server, extra environment names or option-like argument permission requires a matching approval. Editing instructions, scopes or peers leaves command approval unchanged.
+
+Host project tools and required host checks inherit only the variables listed under `host_env` by default. If a build needs `BUILD_MODE`, add `"pass_env": ["BUILD_MODE"]` to the tool definition and approve it again. List up to 32 distinct names. Glass passes only variables that are set and rechecks approval before dispatching a tool with extra variables. Docker checks cannot request host variables. Keep the executable fixed, pass dynamic inputs as separate arguments, and keep the complete JSON request within 4 MiB.
+
+Host commands still have the OS account's file and network access. This policy applies to Glass-managed tools. Provider-native commands, MCP server internals and operator-supplied `agentctl verify` commands retain their own execution rules. See [where work runs](SAFETY_AND_STORAGE.md#choose-where-work-runs).
+
+### Project settings
 
 Edit `.agentctl/config.toml` in the project. Unknown keys are rejected to expose typos.
 

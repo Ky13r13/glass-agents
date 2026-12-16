@@ -50,7 +50,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: |
-          python3 -m unittest -v test_macos test_portable_runtime test_project_scan test_dashboard.BrowserLaunch test_dashboard.DashboardWorkspace.test_project_picker_initializes_only_the_confirmed_folder
+          python3 -m unittest -v test_macos test_portable_runtime test_execution_policy test_project_scan test_dashboard.BrowserLaunch test_dashboard.DashboardWorkspace.test_project_picker_initializes_only_the_confirmed_folder
       - name: Install and import the managed team dependencies
         run: |
           python3 -m pip install '.[agents]'

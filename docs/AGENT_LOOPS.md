@@ -237,7 +237,9 @@ Local Ollama agents (`local`, `codex-local`) can only be assigned tools whose `i
 
 Choose format=text for ordinary output or format=json for adapters. Add output_schema to JSON tools to validate output; an invalid result fails its contract even with process exit zero. Schemas must be self-contained. Write large reports/tables/plots to output_dir and return compact summaries/artifact references.
 
-For every command, the controller retains input.json, stdout, stderr and result.json. Required checks also appear in the normal verification evidence and freshness checks.
+Use [`agentctl agents trust --dry-run`](REFERENCE.md#preview-managed-tool-permissions) to preview role permissions and the default host environment. Keep `argv[0]` fixed and declare any additional host variable names in `pass_env`. Review the command again after changing those names or opting into option-like inputs.
+
+For every dispatched command, the controller retains input.json, stdout, stderr and result.json. Required checks also appear in the normal verification evidence and freshness checks.
 
 ## Prepare, monitor and send feedback
 

@@ -207,6 +207,15 @@ def validate_config(supplied):
         argv = spec.get("argv")
         if not isinstance(argv, list) or not argv or not all(isinstance(s, str) and s and "\x00" not in s for s in argv):
             raise UserError(f"Tool {name} needs a nonempty argv string array; no shell interpolation is performed.")
+        if "{input." in argv[0] or "{output_dir}" in argv[0]:
+            raise UserError(f"Tool {name} needs a fixed executable. Put dynamic arguments after argv[0].")
+        variables = spec.get("pass_env", [])
+        if (not isinstance(variables, list) or len(variables) > 32
+                or not all(isinstance(key, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", key)
+                           for key in variables) or len(set(variables)) != len(variables)):
+            raise UserError(f"Tool {name} pass_env must list up to 32 distinct environment variable names.")
+        if variables and "sandbox" in spec:
+            raise UserError(f"Tool {name} cannot pass host variables into a disposable workspace.")
         spec.setdefault("description", name)
         spec.setdefault("input_schema", {"type": "object", "additionalProperties": False})
         spec.setdefault("format", "text")
@@ -219,7 +228,8 @@ def validate_config(supplied):
             raise UserError(f"Tool {name} format must be text or json.")
         if type(spec["timeout_seconds"]) is not int or not 1 <= spec["timeout_seconds"] <= 3600:
             raise UserError(f"Tool {name} timeout_seconds must be between 1 and 3600.")
-        if not isinstance(spec["cwd"], str) or Path(spec["cwd"]).is_absolute() or ".." in Path(spec["cwd"]).parts:
+        if (not isinstance(spec["cwd"], str) or not spec["cwd"] or "\x00" in spec["cwd"]
+                or Path(spec["cwd"]).anchor or ".." in Path(spec["cwd"]).parts):
             raise UserError(f"Tool {name} cwd must stay inside the project.")
         validate_schema(spec["input_schema"])
         if not isinstance(spec.setdefault("allow_option_like_inputs", False), bool):
