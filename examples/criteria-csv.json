@@ -1,0 +1,6 @@
+[
+  {"id": "AC-comma", "text": "Round-trip a comma inside one field.", "check": "comma", "require_tests": true},
+  {"id": "AC-quote", "text": "Double embedded quotation marks and round-trip the original value.", "check": "quote", "require_tests": true},
+  {"id": "AC-source", "text": "Identify the escaping logic for review.", "source": "src/export.py"},
+  {"id": "AC-import", "text": "Confirm the sample opens in the target spreadsheet with the original columns.", "human": true}
+]

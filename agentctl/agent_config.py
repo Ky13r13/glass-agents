@@ -489,7 +489,11 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
             expected_agent_digest = resume_from["agents_config_sha256"]
         config, source = load_agents(root, path, expected_digest=expected_agent_digest)
         if same_workflow:
-            requirements = {**resume_from.get("requirements", {}), **(requirements or {})}
+            previous = dict(resume_from.get("requirements", {}))
+            if requirements and ("criteria" in requirements or "acceptance" in requirements):
+                previous.pop("criteria", None)
+                previous.pop("acceptance", None)
+            requirements = {**previous, **(requirements or {})}
             frozen = Path(resume_from["folder"]) / "agents-config.json"
             if source.resolve() == frozen.resolve():
                 # A built-in template has no project definition. Give its continuation
@@ -523,7 +527,7 @@ def prepare_feedback(root, cfg, goal, workflow="default", path=None, includes=()
     spec = config["workflows"][workflow].copy()
     if spec.get("planner"):
         from .requirements import validate_requirements
-        requirements = validate_requirements(requirements, interactive=interactive_requirements)
+        requirements = validate_requirements(requirements, interactive=interactive_requirements, workflow=spec)
     elif requirements:
         raise UserError("Requirements flags apply to workflows with a planning lead.")
     available = exclude_agents(config["agents"], spec.pop("excluded_agents", []))

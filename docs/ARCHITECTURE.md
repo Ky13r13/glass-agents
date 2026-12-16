@@ -103,6 +103,10 @@ A process can finish cleanly while the workflow reports `rejected`, `checks_fail
 
 For a planned feedback run, [readiness.py](../agentctl/readiness.py) answers a further question. Can a human review this checkout with current evidence from the final attempt? Preparation records the expected reviewer and ordered check names. The runner retains the final decision and its exact controller call IDs. The [readiness report](REFERENCE.md#readiness-for-human-review) joins those records to the fresh snapshot on demand. A later manual check can reveal a problem but cannot stand in for a missing required check.
 
+For [structured briefs](REFERENCE.md#link-acceptance-criteria-to-evidence), [criteria.py](../agentctl/criteria.py) evaluates the same rows during review and readiness. The controller can block acceptance for missing, failed or stale evidence even when a reviewer accepts. An exact source citation still needs inspection. Only a local operator can record a human decision. Readiness ties the decision to this run, brief, review, frozen configuration and checkout. Receipt hashes help detect changed files. A user with write access to the local database and artifacts can change both.
+
+On a revision, [revision_evidence.py](../agentctl/revision_evidence.py) prioritizes failures and keeps the check summary within 4,000 characters. The full receipts stay in the run folder. Across runs, [criterion_memory.py](../agentctl/criterion_memory.py) uses a project-local index of check outcomes to guide planning. [Sandbox and memory design](SANDBOX_AND_MEMORY.md) describes the separation between durable decisions, disposable workspaces and planning hints.
+
 Workflow deadlines and reported-cost thresholds apply across calls. Optional count limits cap turns, tools, calls and iterations. Missing usage reports leave cost unknown. See [limits and exit status](REFERENCE.md).
 
 ## What a snapshot covers

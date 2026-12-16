@@ -172,6 +172,7 @@ def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", 
 
 def _managed_check(event, command):
     return {
+        **{key: event[key] for key in ("tests_passed", "source_stamp", "tool_sha256", "receipt_sha256") if key in event},
         "argv": command.get("argv", [event.get("tool", "project-tool")]),
         "started": command.get("started"), "finished": event.get("time"),
         "exit_code": event.get("exit_code") if event.get("exit_code") is not None else 124,
@@ -184,9 +185,14 @@ def _managed_check(event, command):
 
 
 def _managed_review(event, actor):
-    return {"reviewer": actor, "iteration": event.get("iteration"),
-            "decision": event.get("review", {}).get("decision"), "accepted": event.get("accepted"),
-            "checks_pass": event.get("checks_pass"), "check_ids": event.get("required_checks", [])}
+    review = {"reviewer": actor, "iteration": event.get("iteration"),
+              "decision": event.get("review", {}).get("decision"), "accepted": event.get("accepted"),
+              "checks_pass": event.get("checks_pass"), "check_ids": event.get("required_checks", [])}
+    if event.get("criteria"):
+        review.update(brief_sha256=event["brief_sha256"],
+                      check_statuses={row["id"]: row["status"] for row in event["criteria"] if row["kind"] == "check"},
+                      proposals={row["id"]: row["proposal"] for row in event["criteria"] if row.get("proposal")})
+    return review
 
 
 _ACTIVITY_FIELDS = ("backend", "model", "reported_model", "parent", "started", "finished", "error", "task", "write_scope")
@@ -424,6 +430,9 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
                        "context": context, "demo": record.get("loop_demo", False)}
             if journal:
                 request.update(operation=record["id"], attempt=journal.attempt)
+                if journal.data["phase"] == "prepare" and (record.get("requirements") or {}).get("criteria"):
+                    from .criterion_memory import planning_hint
+                    request["criterion_history"] = planning_hint(store, record)
                 timeout = journal.remaining()
             write_json(request_path, request)
             if operator_access or journal:
@@ -525,12 +534,19 @@ def checkpoint(root, cfg, record=None, note="", next_action=""):
              "", "## Result reported by the agent (not independently verified)", record.get("answer_excerpt", "No answer recorded.")[:3500],
              "", "## Explicit verification evidence"]
     lines += [f"- {c['argv']}: exit {c['exit_code']}; log: {c['log']}" for c in record.get("checks", [])[-6:]] or ["- None recorded with agentctl verify."]
+    rows = []
+    if record.get("requirements") and record.get("workflow_type") == "feedback":
+        from .criteria import report_lines
+        from .readiness import assess
+        rows = assess(record, current)["criteria"]
+        lines += ["", "## Acceptance criteria", *report_lines(rows, record["id"])]
     lines += ["", "## User notes", note or "No additional notes.", "", "## Next action",
               next_action or "Inspect the result and outstanding issues. If work remains, continue the smallest unfinished step and run relevant verification. If complete, report that; do not repeat completed actions.",
               "", f"Full artifacts: {record['folder']}", ""]
     folder = state_dir(root)
     write_text(folder / "HANDOFF.md", redact("\n".join(lines)))
-    write_json(folder / "handoff.json", {"run_id": record["id"], "snapshot": current, "note": note, "next_action": next_action, "updated": now()})
+    write_json(folder / "handoff.json", {"run_id": record["id"], "snapshot": current, "criteria": rows,
+                                         "note": note, "next_action": next_action, "updated": now()})
     return folder / "HANDOFF.md"
 
 

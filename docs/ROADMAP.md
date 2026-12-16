@@ -8,7 +8,7 @@ The first target is one bounded bug fix in a repository with a reliable test com
 
 Glass has a local controller, a CLI and dashboard, provider adapters, scoped roles, a read-only planner, command receipts and independent review. A swarm can compare alternative solutions in isolated Git worktrees. See [how a task runs](ARCHITECTURE.md).
 
-The main gap is preserving the operator's intent and evidence across attempts. A model can complete a turn with the wrong result. A reviewer can accept a workflow that has no tests. A passing command from an earlier revision may describe different code. More parallel agents would multiply those ambiguities.
+The next gap is turning a plan into independently checkable steps. Today, a local failure can cause another whole worker turn. Keep the parts that remain valid, identify the failed assumption and stop when another retry would repeat the same work.
 
 ## Delivery sequence
 
@@ -40,15 +40,17 @@ Only `--continue` claims a new attempt. Active controllers, uncertain effects an
 
 **Exit test.** The [offline process fixture](../tests/test_recovery_process.py) kills a controller four times and compares its writes, checks, calls and outcome with an uninterrupted run. [Eligibility tests](../tests/test_recovery.py) cover changed inputs, exhausted budgets, active controllers and revoked approval.
 
-### 3. Connect every acceptance criterion to evidence — next
+### 3. Connect every acceptance criterion to evidence — implemented for planned feedback
 
-Give each criterion a stable ID and record how it will be judged. Allow an approved check, a source finding for a reviewer to inspect, or an explicit human decision. Let a planner propose the mapping while the operator owns the criteria and command permissions. Invalidate a receipt when its source or check definition changes.
+Use the [CSV walkthrough](REFERENCE.md#link-acceptance-criteria-to-evidence) to assign a required check, a source finding for inspection or an explicit human decision to each stable ID. The operator owns the criteria and command permissions. Planner suggestions are advisory. Changing the checkout or check definitions invalidates readiness.
 
-**Exit test.** For a CSV quoting fix, accepting comma handling cannot conceal a failing embedded-quote case. A test runner that discovers zero tests cannot satisfy a criterion that requires a regression test. The handoff lists every unmet or human-only criterion and links each satisfied criterion to its receipt.
+**Exit test.** The [CSV workflow](../tests/test_criteria_flow.py) separates comma handling from embedded quotes. A favorable review cannot hide a failing command or zero passing tests. The handoff lists unresolved criteria, citations, check IDs and human decisions. [Dashboard tests](../tests/test_dashboard_criteria.py) exercise the evidence links. [History tests](../tests/test_criterion_memory.py) cover isolation and retention.
 
-### 4. Make plans executable and revisions bounded
+### 4. Make plans executable and revisions bounded — next
 
 Represent steps with stable IDs, prerequisites, a responsible role, read and write scopes, expected outputs and criterion IDs. Validate the graph before dispatch. Start with one writer and parallel readers. Preserve completed independent steps when a later assumption fails. Stop repeated revisions that produce the same failure against unchanged files.
+
+Structured workflows already stop after two reviews with the same evidence gaps and check outcomes on unchanged source. [Retry tests](../tests/test_revision_evidence.py) cover changed inputs and compact failure summaries. Extend this to individual plan steps. Before dispatching project commands in a [disposable sandbox](SANDBOX_AND_MEMORY.md), verify isolation, resource limits and recovery behavior. Keep an explicit execution target for each step.
 
 **Exit test.** Reject a cycle or a scope expansion before any provider call. When one fixture fails, unrelated completed steps remain valid, dependent steps wait, and the controller stops at the configured retry limit with a concrete blocker.
 

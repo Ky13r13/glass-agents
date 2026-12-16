@@ -59,6 +59,13 @@ def parser():
     readiness = sub.add_parser("readiness", help="Check whether a planned feedback run is ready for human review.")
     readiness.add_argument("id", help="Run ID from agentctl status.")
     readiness.add_argument("--json", action="store_true", help="Print the review evidence and blockers as JSON.")
+    decision = sub.add_parser("decide", allow_abbrev=False, help="Record a human decision on one acceptance criterion.")
+    decision.add_argument("id", help="Reviewed run ID.")
+    decision.add_argument("criterion", help="ID of a human criterion.")
+    action = decision.add_mutually_exclusive_group(required=True)
+    action.add_argument("--approve", action="store_true")
+    action.add_argument("--reject", action="store_true")
+    decision.add_argument("--note", required=True, help="What did you inspect and conclude?")
     cp = sub.add_parser("checkpoint", help="Save source state and your notes for a future session.")
     cp.add_argument("--run", dest="run_id")
     cp.add_argument("--note", default="")
@@ -234,6 +241,15 @@ def dispatch(args):
                 print(f"Attempt {report['attempt']} · {remaining['seconds']} seconds left")
                 print(safe_terminal(f"Continue with agentctl recover {args.id} --continue"))
         return 0 if report["recoverable"] else 1
+    if cmd == "decide":
+        from .readiness import decide
+        with lock(state_dir(root) / "operation.lock"):
+            decision = decide(root, cfg, args.id, args.criterion, args.approve, args.note)
+        print(safe_terminal(f"{args.criterion} {decision['decision']} · {decision['id']}"))
+        if decision.get("warning"):
+            print(decision["warning"], file=sys.stderr)
+        print(safe_terminal(f"Check the handoff with agentctl readiness {args.id}"))
+        return 0
     if cmd == "readiness":
         from .readiness import assess, format_report
         record = store.get(args.id)
@@ -296,10 +312,10 @@ def dispatch(args):
                 agent_config = args.agents_config or (previous.get("agents_config_source") if cmd == "resume" and previous["backend"] == "claude-sdk" else None)
                 rec = prepare_feedback(root, cfg, goal, workflow, agent_config, args.include,
                                        carry=carry, extra=extra, parent=parent, model=model, budget=args.budget,
-                                       allow_swarm=bool(args.agent_workflow), requirements=requirements.from_cli(args),
+                                       allow_swarm=bool(args.agent_workflow), requirements=requirements.from_cli(args, root),
                                        interactive_requirements=True, resume_from=previous if cmd == "resume" else None)
             else:
-                if requirements.from_cli(args):
+                if requirements.from_cli(args, root):
                     raise UserError("Requirements flags apply to workflows with a planning lead.")
                 rec = prepare_run(root, cfg, goal, backend, permission, args.include, args.budget, carry, extra, parent, model)
             if cmd == "resume":

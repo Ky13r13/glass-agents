@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "agents": {
+    "planner": {
+      "backend": "codex",
+      "instructions": "Inspect the exporter and propose a small fix with focused tests. Refer to the operator's criterion IDs in the plan.",
+      "write_scope": []
+    },
+    "builder": {
+      "backend": "codex",
+      "instructions": "Preserve the exporter API. Add test_comma and test_embedded_quote in tests/test_export.py. Cite the escaping logic with the requested criterion ID, path and line.",
+      "write_scope": ["src/export.py", "tests/test_export.py"]
+    },
+    "reviewer": {
+      "backend": "codex",
+      "instructions": "Inspect the actual escaping code and each selected test. Request revision if the tests do not exercise the relevant edge cases. Leave the spreadsheet decision to the operator.",
+      "write_scope": []
+    }
+  },
+  "tools": {
+    "comma": {"argv": ["python", "-m", "pytest", "-q", "tests/test_export.py::test_comma"]},
+    "quote": {"argv": ["python", "-m", "pytest", "-q", "tests/test_export.py::test_embedded_quote"]}
+  },
+  "workflows": {
+    "default": {
+      "type": "feedback",
+      "planner": "planner",
+      "worker": "builder",
+      "reviewer": "reviewer",
+      "required_checks": ["comma", "quote"],
+      "max_iterations": 3,
+      "max_agent_calls": 10,
+      "max_tool_calls": 20,
+      "max_turns_per_agent": 8,
+      "timeout_seconds": 1800
+    }
+  }
+}

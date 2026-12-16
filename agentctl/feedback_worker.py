@@ -34,6 +34,7 @@ async def run(request, stop, journal=None):
                       **({"journal": journal} if journal else {}))
     if kind != "swarm":
         runtime.requirements = request.get("requirements")
+        runtime.criterion_history = request.get("criterion_history", "")
         runtime.operator_access = request.get("operator_access")
     state = await (runtime.run_single() if kind == "single" else runtime.run())
     if state["status"] in {"failed", "cancelled"}:

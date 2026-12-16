@@ -13,6 +13,7 @@ TEXT = {"type": "string", "minLength": 1, "maxLength": 400}
 CITATION_TYPES = [
     claim_shape(check_id=TEXT),
     claim_shape(finding=TEXT, path=TEXT, line={"type": "integer", "minimum": 1}),
+    claim_shape(criterion_id=TEXT, finding=TEXT, path=TEXT, line={"type": "integer", "minimum": 1}),
 ]
 CLAIMS = {"type": "array", "maxItems": 12, "items": {"anyOf": [*CITATION_TYPES, claim_shape(unverified=TEXT)]}}
 
