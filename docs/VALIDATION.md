@@ -1,6 +1,42 @@
-# Validation record
+# Check Glass against a specific commit
 
-The Linux CI workflow runs the full unittest suite on Python 3.11 with the optional agent dependencies installed. The Windows workflow runs the portable smoke tests. Both run on pushes and pull requests.
+[Linux CI](https://github.com/Ky13r13/glass-agents/actions/workflows/linux-tests.yml) · [Windows CI](https://github.com/Ky13r13/glass-agents/actions/workflows/windows-smoke.yml) · [All guides](README.md)
+
+**Check the commit you plan to use.** The README badges track `main`. For a branch, choose the run with the matching commit or open the pull request's **Checks** tab.
+
+1. On Linux, open the [full suite](../.github/workflows/linux-tests.yml). Read the final unittest summary and the reasons for any skips.
+2. In the same job, expand **Run disposable Docker checks**. The first test pass skips live container tests. This step supplies a pinned image and runs them separately.
+3. On Windows, check both Python 3.11 and 3.x in the [smoke test matrix](../.github/workflows/windows-smoke.yml). These jobs exercise selected portable workflows.
+
+## Find the evidence
+
+| Behavior | Test coverage | What to look for |
+| --- | --- | --- |
+| Feedback and revision | [Managed agents](../tests/test_agents.py) · [Demo procedure](QUICKSTART.md) | Failed check, revision and a new result |
+| Crash recovery | [Controller state](../tests/test_recovery.py) · [Process interruption](../tests/test_recovery_process.py) | Reuse of completed work and refusal to repeat uncertain actions |
+| Acceptance criteria | [Criterion flow](../tests/test_criteria_flow.py) · [Test counts](../tests/test_test_counts.py) | Matching check receipts and missing test evidence |
+| Disposable checks | [Live Docker](../tests/test_sandbox_docker.py) | Selected inputs, timeout, cancellation and cleanup |
+| Patch approval | [Writer](../tests/test_writer_sandbox.py) · [Proposals](../tests/test_proposals.py) · [Git application](../tests/test_proposal_patch.py) | Independent containers, unchanged source until approval and rejection of stale patches |
+
+## Reproduce the Linux suite
+
+From the Glass checkout in a fresh Python 3.11 environment, run the same discovery command as CI.
+
+~~~bash
+python3 -m pip install '.[agents]'
+python3 -m unittest discover -s tests -v
+~~~
+
+To exercise the live container cases as well, use the **Run disposable Docker checks** block in the [Linux workflow](../.github/workflows/linux-tests.yml) on a machine with a local Linux Docker engine. Check the final summaries for skips.
+
+The demo and proposal tests use scripted model responses. The Docker step exercises real containers. These checks provide no measurement of live model quality, GPU performance or provider costs.
+
+## Historical validation records
+
+The dated results below describe earlier versions. Use the workflow links above for current coverage.
+
+<details>
+<summary>Earlier releases and their test environments</summary>
 
 Version: 0.1.0. Checked 2026-10-01 in a Linux environment with Python 3.12.14 and Git 2.51.1.
 
@@ -100,3 +136,5 @@ New coverage includes:
 - Single-agent `ask`: permissions can only narrow (including writing peers), there is no reviewer call, checks gate `completed`, out-of-folder writes are refused, and a native Codex agent runs read-only through the managed runner.
 
 All agent decisions in these tests are scripted drivers or the fake Codex fixture. Git operations, worktrees, check subprocesses and patch application are real. No hosted model, authenticated SDK/Codex/OpenCode session or local Ollama model was used. These results say nothing about how well real models converge, what swarms cost, or how fast they run.
+
+</details>

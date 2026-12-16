@@ -122,6 +122,25 @@ Glass file tools check paths before writing. External CLI processes use their ow
 
 ## Isolated patch proposals
 
+**Follow one proposed edit.** The two paths must produce identical file contents before Glass makes a patch. A failed check leaves the candidate available for inspection without an approval digest.
+
+~~~mermaid
+flowchart TD
+    A[Selected files and project guidance] --> B[Tool-free Ollama request]
+    B --> C[Literal edits]
+    C --> D[Docker writer edits a disposable copy]
+    C --> E[Host replays edits in memory]
+    D --> F{Same bytes?}
+    E --> F
+    F -->|No| Stop[Stop without changing source]
+    F -->|Yes| G[Build patch and run fresh Docker checks]
+    G -->|Fail| Stop
+    G -->|Pass| H[Human reviews patch and evidence]
+    H -->|Approve digest| I{Inputs current and rechecks pass?}
+    I -->|No| Stop
+    I -->|Yes| J[Apply to working tree without staging]
+~~~
+
 [`agents propose`](REFERENCE.md#propose-an-isolated-edit) holds the project operation lock while [proposals.py](../agentctl/proposals.py) snapshots the Git checkout and approved inputs. [proposal_model.py](../agentctl/proposal_model.py) requests exact replacements from a loopback model. The [Docker writer](../agentctl/sandbox.py) and [host validator](../agentctl/proposal_patch.py) apply the replacements independently. Glass constructs the diff only if their results match. Git validation uses temporary metadata with project filters disabled.
 
 Each required check runs in another container against the candidate contents selected by that check's manifest. Proposal receipts stay separate from checkout readiness. Applying requires a second exclusive command, explicit approval, unchanged inputs and fresh checks. See [what each stage can access](SANDBOX_AND_MEMORY.md#isolated-writers).

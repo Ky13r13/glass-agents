@@ -1,5 +1,9 @@
 # Agent dashboard
 
+[First run with screenshots](QUICKSTART.md) · [Open the dashboard](#start) · [Communication map](#communication-map) · [Results](#results-and-verification) · [All guides](README.md)
+
+## Launch a team
+
 Select a saved team, enter a task, and click **Launch team**. Use **Draft a new team** to get a proposal or **Edit team** to build one yourself. Save the team once and launch it again with any task. **Remove from team** applies to the selected team when you save. The agent remains in the project library and available to other teams. If you remove the lead, choose a replacement before saving.
 
 Choose **Agent library** in the team selector to create and save agents on their own. Return to a team and use **Add a saved agent**, then assign the agent as lead, reviewer, an on-demand specialist, or a peer. Use **Export agent** and **Import agent** to reuse a definition in another project. The JSON file carries the agent's instructions, runtime, model, skills, and relative write scope. Configure project-specific peers, commands, and MCP access in the destination. Imported agents are editable before you save them.
@@ -125,6 +129,8 @@ Configuration hints are not a full reproduction of each CLI's resolver. Profiles
 The wrapper's context estimate remains heuristic. In particular, its startup guidance estimate does not reproduce OpenCode's configuration or instruction discovery. Read the packet and use provider-reported usage when available.
 
 ## Results and verification
+
+[Read a two-round example with screenshots](QUICKSTART.md#3-read-the-review). For an interrupted feedback run, use [Preview recovery](REFERENCE.md#recover-an-interrupted-feedback-run). For planned work, use [Check readiness](REFERENCE.md#readiness-for-human-review) to compare saved evidence against the current source.
 
 **Results** shows the agent's final reported answer, observed scanned-file changes, recorded usage, artifacts, and historical explicit checks. Open PACKET.md to inspect the actual input and answer.md for the saved output. Raw logs stay in the project's state directory; browser previews use best-effort redaction and are bounded.
 

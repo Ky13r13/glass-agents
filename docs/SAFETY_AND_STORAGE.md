@@ -4,6 +4,20 @@ Glass runs under your OS account. A project folder limits Glass's own file tools
 
 Check the resolved project path under **Connections → Storage** before launching. Command-line project discovery can resolve a subfolder to an initialized ancestor or Git root. The Windows browser folder picker opens the selected folder directly.
 
+## Choose where work runs
+
+| Operation | Where code runs | What can change |
+| --- | --- | --- |
+| Ordinary agent task | Selected runtime, with the permissions below | A writer can edit the checkout during the run. |
+| Required check | Host by default, or a disposable Docker container when configured for that check | A host command can change local files. Container writes disappear with the container. |
+| `agentctl verify` | Host | The command you supply has your account's permissions. |
+| `agents propose` | Host controller, loopback Ollama service and separate Docker containers for edits and checks | Glass saves a patch and evidence under `.agentctl/proposals/`. The source stays unchanged. |
+| `agents apply-proposal` | Fresh checks in Docker, then Git on the host | Explicit approval and passing rechecks allow Git to edit the working tree. Files stay unstaged. |
+
+[Docker checks](REFERENCE.md#run-a-disposable-docker-check) receive only their approved files, with no network or checkout mount. If isolation fails, Glass blocks the operation. Selecting Docker for a check leaves the worker's own permissions unchanged.
+
+For [isolated proposals](SANDBOX_AND_MEMORY.md#isolated-writers), the model receives the first check's source files, applicable instructions, goal and criteria. Use a trusted local Ollama service with cloud features disabled for private code. Review the actual diff and what the checks cover before approving.
+
 ## What the runtimes can access
 
 | Runtime | Read and execution boundaries |
@@ -15,11 +29,13 @@ Check the resolved project path under **Connections → Storage** before launchi
 
 Glass's scanner skips common credential paths, symlinks, binaries, oversized files, and files matched by `.agentctlignore`. These filters apply to the files Glass selects and its own file tools. They do not set permissions for Codex, OpenCode, external project commands, or MCP servers. Keep secrets out of the workspace even if their names match an exclusion. Source excerpts and model or tool output can contain sensitive text in local logs. Redaction is best-effort.
 
-Project commands and MCP servers require approval for the definitions in that project. Approved commands run with the worker account's access. Read the scripts and review the inputs they accept. To begin with the smallest access, use a clean folder and a standalone direct Ollama run with a local model, or a managed Claude agent with an empty write scope and no project tools, MCP servers, or peers. Hosted providers receive the context submitted to them, including tool results during a run.
+Project commands and MCP servers require approval for the definitions in that project. Approved host commands run with the worker account's access. Read the scripts and review the inputs they accept. To begin with the smallest access, use a clean folder and a standalone direct Ollama run with a local model, or a managed Claude agent with an empty write scope and no project tools, MCP servers, or peers. Hosted providers receive the context submitted to them, including tool results during a run.
 
 Schedules use the same runtime permissions as manual runs. Before executing, Glass checks that the scheduled task still matches its saved instructions and that the project's agent definitions match the approved revision.
 
 ## Where files go
+
+**Proposal records need separate cleanup.** The files under `.agentctl/proposals/ID/` can include original and edited source, a patch, receipts and an application record. Run-history retention leaves them in place. Keep the original records while reviewing or applying a proposal.
 
 | Data | Linux | Windows |
 | --- | --- | --- |
