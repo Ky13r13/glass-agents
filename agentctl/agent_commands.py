@@ -267,7 +267,7 @@ def dispatch_agents(root, cfg, args):
             else:
                 record = prepare_feedback(root, cfg, args.goal, args.workflow or "default", args.config, args.include, model=args.model,
                                           replicas=args.replicas, rounds=args.rounds, allow_swarm=args.workflow is not None,
-                                          requirements=requirements.from_cli(args), interactive_requirements=True)
+                                          requirements=requirements.from_cli(args, root), interactive_requirements=True)
             if args.prepare_only:
                 print_run(record)
                 print(f"No agents launched. Run with: agentctl run {record['id']}")

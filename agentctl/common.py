@@ -342,6 +342,9 @@ class Store:
                 db.execute("CREATE TABLE IF NOT EXISTS feedback_journal "
                            "(id TEXT PRIMARY KEY, attempt INTEGER NOT NULL, data TEXT NOT NULL, "
                            "access_changed INTEGER NOT NULL DEFAULT 0)")
+                db.execute("CREATE TABLE IF NOT EXISTS criterion_history "
+                           "(run_id TEXT, criterion TEXT, finished TEXT, status TEXT, PRIMARY KEY(run_id, criterion))")
+                db.execute("CREATE INDEX IF NOT EXISTS criterion_recent ON criterion_history(criterion, finished)")
 
     @contextlib.contextmanager
     def connect(self):
@@ -357,9 +360,13 @@ class Store:
         with self.connect() as db:
             db.execute("INSERT INTO runs VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                        (record["id"], record["created"], json.dumps(record)))
+            if (record.get("requirements") or {}).get("criteria"):
+                from .criterion_memory import remember
+                remember(db, record)
 
     def delete(self, run_id):
         with self.connect() as db:
+            db.execute("DELETE FROM criterion_history WHERE run_id=?", (run_id,))
             db.execute("DELETE FROM feedback_journal WHERE id=?", (run_id,))
             db.execute("DELETE FROM runs WHERE id=?", (run_id,))
 

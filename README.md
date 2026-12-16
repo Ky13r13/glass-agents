@@ -87,6 +87,10 @@ To give your lead Ponytail, add `"skills": ["ponytail"]` to its declaration in `
 
 The controller runs **worker → command checks → reviewer → revision**, until accepted, rejected or bounded. Failed required checks cannot be overridden by a favorable reviewer response. The default skeleton has no command gates, so its initial acceptance is advisory review.
 
+**Check each requirement separately.** In a planned feedback workflow, select **Link each criterion to evidence** or pass `--criteria criteria-csv.json` in place of `--acceptance`. Choose a required command, a source line to inspect, or an explicit human decision for each ID. **Results → Check readiness** lists unresolved criteria first. Open a check ID to see what ran. [Try the CSV example](docs/REFERENCE.md#link-acceptance-criteria-to-evidence).
+
+Glass uses the last three matching check outcomes to warn the planner about recurring gaps. Every new run still needs fresh evidence. **Required project commands execute on the host.** Review them before granting trust. See [what persists and how sandboxing would work](docs/SANDBOX_AND_MEMORY.md).
+
 Glass keeps ordinary findings separate from blocked steps. When several agents report the same blocked step, Glass checks all their citations and asks the planner for one correction. A stale citation or a second failure after correction stops the run.
 
 Glass includes hosted Codex and OpenCode role instructions in the run packet. Experimental `codex-local` uses a separate role file to keep its prompt small. If two consecutive reviews report inaccessible role instructions and scanned source stays unchanged, Glass stops the revision loop with a blocked status.

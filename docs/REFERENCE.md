@@ -9,6 +9,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `agents init` | Attach portable managed agent definitions to the exact selected project directory. |
 | `agents list` / `agents validate` | Inspect roles, tools, workflow limits and optional runtime availability without launching agents. |
 | `agents run GOAL [--workflow default] [--config PATH] [--prepare-only]` | Run the selected workflow: worker/check/reviewer feedback, or a swarm. |
+| `agents run GOAL --deliverable TEXT --boundary TEXT --criteria FILE` | [Link acceptance criteria to evidence](#link-acceptance-criteria-to-evidence) in a planned feedback workflow. |
 | `agents run GOAL --workflow SWARM [--replicas N] [--rounds N]` | Run parallel candidates in isolated Git worktrees; override copies per candidate (1–10) or maximum rounds (1–20). |
 | `agents ask NAME TASK [--in FOLDER] [--scope GLOB] [--read-only] [--check TOOL] [--prepare-only]` | Give one named agent one task. `--in`, `--scope` and `--read-only` can only narrow its configured write scope. No reviewer, no revision. |
 | `agents apply ID [--candidate SLOT] [--allow-unaccepted] [--no-checks]` | Apply a finished swarm's winner (or chosen candidate) to the working tree and rerun required checks there. |
@@ -26,7 +27,8 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `start GOAL --interactive` | Open Codex's terminal UI with the packet. |
 | `run [ID]` | Execute a prepared, unchanged packet. Defaults to the latest operator task, skipping internal peer turns. |
 | `status [ID] [--json]` | List runs or inspect one run and its current evidence. |
-| `readiness ID [--json]` | Compare the final feedback review and its required check receipts with the current checkout. |
+| `readiness ID [--json]` | Compare each criterion, final review and required check receipt with the current checkout. |
+| `decide ID CRITERION_ID --approve --note TEXT` | Record a human decision on an accepted feedback run. Use `--reject` to record a rejection. |
 | `recover ID [--json] [--continue]` | Preview the next safe step of an interrupted feedback run. Only `--continue` starts work. |
 | `checkpoint --note TEXT --next TEXT` | Save current source state and next action. |
 | `resume [FOLLOWUP]` | Build a fresh continuation from the saved handoff. |
@@ -92,13 +94,61 @@ Glass takes a fresh snapshot on each request. Changed scanned source, observed f
 | `1` | Not ready. Inspect the reasons, including missing or stale checks. |
 | `2` | Invalid request, unknown run or an error reading the project. |
 
-The version 1 JSON report includes `run_id`, `ready`, `reasons`, `objective`, `requirements`, `status`, `outcome`, `review`, `checks` and `source_fingerprint`. Check entries include the tool name, call ID and status. Query again after changes. The report does not approve a merge, deploy code or start any model or project command.
+The version 1 JSON report includes `run_id`, `ready`, `reasons`, `objective`, `requirements`, `criteria`, `status`, `outcome`, `review`, `checks` and `source_fingerprint`. Check entries include the tool name, call ID and status. Each criterion has an `id`, `text`, `kind`, `status` and supporting evidence or a reason. Query again after changes. The report does not approve a merge, deploy code or start any model or project command.
+
+### Link acceptance criteria to evidence
+
+Use `--criteria FILE` to track separate outcomes in a planned feedback workflow. Choose either this option or `--acceptance TEXT`. Free text appears as one `AC-1` row covering all required checks. You decide whether those checks cover the whole request.
+
+#### Try the CSV workflow
+
+1. Copy [agents-csv.json](../examples/agents-csv.json) and [criteria-csv.json](../examples/criteria-csv.json) into the target project root. The example assumes `src/export.py`, Python with pytest, Glass's managed dependencies and an authenticated Codex CLI with native Plan support. The builder can edit only `src/export.py` and `tests/test_export.py`.
+2. Review the two pytest commands and approve them only if they fit your project. Prepare the brief without launching a model.
+
+   ~~~sh
+   agentctl agents validate --config agents-csv.json
+   agentctl agents trust --config agents-csv.json
+   agentctl agents run "Fix CSV quoting" --config agents-csv.json --deliverable "Exporter fix and regression tests" --boundary "Preserve the public API." --criteria criteria-csv.json --prepare-only
+   ~~~
+
+3. Inspect the packet. Replace `RUN_ID` with the printed ID. Execution starts the providers and can edit files.
+
+   ~~~sh
+   agentctl run RUN_ID
+   agentctl readiness RUN_ID --json
+   ~~~
+
+4. Inspect **Results → Check readiness** or `.agentctl/HANDOFF.md`. The handoff links command IDs to their result files. A passing `AC-comma` cannot cover a failing `AC-quote`. Inspect the escaping logic for `AC-source`.
+5. After an accepted run, open a sample in the target spreadsheet. Record what happened for `AC-import`. Use the example approval only if it matches your observation. Otherwise use `--reject` with the reason.
+
+   ~~~sh
+   agentctl decide RUN_ID AC-import --approve --note "The sample kept its original columns and quoted values."
+   agentctl readiness RUN_ID
+   ~~~
+
+#### Write your own criteria
+
+Supply a UTF-8 JSON array of 1–12 objects, up to 64 KiB. Relative paths resolve from the project root. Each object needs a stable `id`, `text` of 1–400 characters and one evidence type. IDs start with an ASCII letter and allow letters, digits, underscores and hyphens up to 40 characters. IDs must be unique ignoring case.
+
+| Evidence type | What Glass requires |
+| --- | --- |
+| `"check": "quote"` | Name an approved tool in the workflow's `required_checks`. Every required invocation needs its own passing receipt from the final review. |
+| `"source": "src/export.py"` | Use an exact project-relative path with forward slashes. The worker must cite the criterion ID, file, one-based line and finding. Glass validates the location and file hash. The `inspect` status leaves relevance to the reviewer and allows readiness. |
+| `"human": true` | The workflow can finish while the decision is `pending`. Both `pending` and `rejected` block readiness. Only `decide` can approve this criterion. It cannot override a check or citation. |
+
+Add `"require_tests": true` to a check to require at least one reported pass per invocation. Glass recognizes a single final summary from `pytest` or `python -m pytest` on stdout, or `python -m unittest` on stderr. Skips and expected failures do not count. A tool with `"format": "json"` can instead emit exactly `{"tests_passed": 2}` with a nonnegative integer. Zero passes fail the criterion. Missing or ambiguous counts block acceptance even with exit code 0.
+
+The planner can suggest a mapping such as `[AC-quote -> quote]`. Only the operator's criteria and approved workflow determine what runs. Failed, missing or stale check or source evidence blocks workflow acceptance even if the reviewer accepts.
+
+If two consecutive reviews report the same unmet criteria and check outcomes on unchanged source, Glass stops with a blocker. Inspect the listed IDs and receipts before starting another run. A new plan can receive [recent counts of missing or failing evidence](SANDBOX_AND_MEMORY.md) for matching checks. No previous result satisfies the new run.
+
+Decision notes require 1–800 characters. Glass retains the history and uses the latest valid decision per criterion. Changes to the reviewed checkout or check definitions, revoked command approval and changed or missing receipts block readiness. Recheck after edits and run the workflow again to collect fresh evidence.
 
 ### Continuing a task
 
 `agentctl checkpoint` selects the latest operator task. `agentctl resume` uses the saved handoff, or the latest operator task when no handoff exists. Both accept `--run ID` for explicit selection. Internal provider turns remain inspectable by ID.
 
-When resuming the same planned workflow from the same unchanged definition, Glass carries over the brief. Override individual fields with `--deliverable`, `--boundary` or `--acceptance`. A changed definition requires a fresh launch. Selecting another configuration or workflow requires its own brief if planned. Narrowed `agents ask` assignments retain their frozen scopes and checks, and command trust is checked again.
+When resuming the same planned workflow from the same unchanged definition, Glass carries over the brief, including criterion IDs. Override individual fields with `--deliverable` or `--boundary`. Either `--criteria FILE` or `--acceptance TEXT` replaces the previous acceptance conditions in full. A changed definition requires a fresh launch. Selecting another configuration or workflow requires its own brief if planned. Narrowed `agents ask` assignments retain their frozen scopes and checks, and command trust is checked again.
 
 ~~~sh
 agentctl resume --run RUN_ID "Cover embedded quotes too" --acceptance "Commas and embedded quotes both round-trip." --prepare-only
@@ -212,7 +262,7 @@ Interfaces were checked on 2026-10-01. The package records installed versions th
 
 In Teams, select a **Planning lead** and a **Build lead**. In a single or feedback workflow in `.agentctl/agents.json`, set `"planner": "advisor"` to use the configured advisor for planning. The build role is `agent` for single workflows and `worker` for feedback workflows. The two phases may use different providers or fresh invocations of the same agent. Newly initialized projects use the advisor to plan the default workflow. Existing saved workflows enable planning when a planner is assigned.
 
-Before planning, Glass asks what to deliver, the scope and constraints, and what observable result counts as done. The dashboard collects the answers before access review. The interactive CLI asks for missing answers. Scripts can supply all three flags:
+Before planning, Glass asks what to deliver, the scope and constraints, and what observable result counts as done. The dashboard collects the answers before access review. For planned feedback workflows, select **Link each criterion to evidence** or use [`--criteria FILE`](#link-acceptance-criteria-to-evidence) with `agents run`, managed `start`, `context` or `resume`. The interactive CLI asks for missing answers. Scripts can supply a free-text brief with three flags.
 
 ~~~bash
 agentctl agents run "Fix CSV quoting" \
@@ -240,6 +290,8 @@ Workflows with a planning lead require INPUT, OUTPUT and ACCEPTANCE before dispa
 Workers return a short account and up to twelve evidence references. For a test result, cite the `call_id` returned by a Glass project command as `{"check_id":"<call_id>"}`. Glass resolves that ID within the run and reports the actual command, exit code, output-contract result and freshness against scanned project files. Required checks run after the worker and are included automatically. Reviewers can inspect the recorded output by ID.
 
 For a repository finding, return `{"finding":"The exporter joins fields with commas","path":"src/export.py","line":2}`. Glass checks the path against scanned files, reads the cited line and pins the file hash. The reviewer receives the excerpt to judge whether it supports the interpretation. Missing evidence, including an external source Glass did not inspect, can be reported as `{"unverified":"Reason or outstanding claim"}`.
+
+For a source criterion, include the matching ID in the claim, for example `{"criterion_id":"AC-source","finding":"The exporter doubles embedded quotes","path":"src/export.py","line":8}`. Use the actual line number from the checkout.
 
 The final answer lists Glass evidence separately from the worker’s unverified account. A missing reference stays unverified. A changed source or stale check is marked stale. Review acceptance and successful checks have their usual meanings.
 

@@ -728,6 +728,57 @@ function renderRunPath(job) {
   }
   if (steps.length > 4) figure.append(earlier);
 }
+function criterionEvidence(report, criteria, job) {
+  const labels = {passed: 'Passed', approved: 'Human approved', rejected: 'Human rejected',
+    pending: 'Needs a decision', inspect: 'Inspect source', failed: 'Failed', missing: 'Missing evidence', stale: 'Stale'};
+  const list = node('ol', 'criterion-list');
+  report.append(node('h4', 'criteria-title', 'Acceptance evidence'), list);
+  const more = disclosure('Show ' + (criteria.length - 5) + ' more criteria');
+  const rest = node('ol', 'criterion-list');
+  if (criteria.length > 5) { more.append(rest); report.append(more); }
+  const priority = item => ['failed', 'missing', 'stale', 'rejected', 'pending'].includes(item.status) ? 0
+    : item.status === 'inspect' ? 1 : 2;
+  for (const [index, item] of [...criteria].sort((a, b) => priority(a) - priority(b)).entries()) {
+    const row = node('li'), heading = node('div', 'criterion-heading');
+    const tone = ['passed', 'approved'].includes(item.status) ? 'pass'
+      : ['failed', 'rejected'].includes(item.status) ? 'fail' : item.status === 'inspect' ? 'inspect' : 'pending';
+    const status = item.kind === 'workflow' && item.status === 'inspect' ? 'Review coverage' : labels[item.status];
+    heading.append(node('strong', 'criterion-id', item.id), node('span', 'criterion-status ' + tone, status || 'Unknown'));
+    row.append(heading, node('p', '', item.text));
+    if (item.reason) row.append(node('p', 'muted', item.reason));
+    const evidence = [];
+    if (item.tool) evidence.push('Check · ' + item.tool);
+    if (Number.isInteger(item.tests_passed)) evidence.push(item.tests_passed + (item.tests_passed === 1 ? ' test passed' : ' tests passed'));
+    if (item.path) evidence.push(item.path + (item.line ? ':' + item.line : ''));
+    if (item.decision_id) evidence.push('Decision · ' + item.decision_id);
+    if (evidence.length) row.append(node('p', 'criterion-reference', evidence.join(' · ')));
+    if (item.finding) row.append(node('p', '', 'Worker finding · ' + item.finding));
+    if (item.excerpt) row.append(node('pre', '', item.excerpt));
+    for (const id of item.check_ids || []) {
+      const target = $('receipt-' + id);
+      if (!target) { row.append(node('code', '', id)); continue; }
+      row.append(button('View receipt ' + id, 'text-button', () => {
+        const earlier = target.closest('details');
+        if (earlier) earlier.open = true;
+        target.focus();
+        target.scrollIntoView({block: 'center'});
+      }));
+    }
+    if (item.note) row.append(node('p', '', 'Decision note · ' + item.note));
+    if (item.proposal) row.append(node('p', 'muted', 'Planner suggestion · ' + item.proposal));
+    if (item.kind === 'human' && item.status === 'pending' && job.run.status === 'completed'
+        && job.run.loop_outcome === 'accepted' && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(job.run_id)
+        && /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(item.id)) {
+      const action = disclosure('Record a decision in the terminal');
+      const command = 'agentctl decide ' + job.run_id + ' ' + item.id;
+      action.append(node('p', '', 'Review the change. In the project directory, choose one command and replace the note with your reason.'),
+        node('pre', '', command + ' --approve --note "Your reason"'),
+        node('pre', '', command + ' --reject --note "Your reason"'));
+      row.append(action);
+    }
+    (index < 5 ? list : rest).append(row);
+  }
+}
 function outcomePanel(job) {
   const runId = job.run_id, run = job.run || {};
   const feedback = job.backend === 'claude-sdk' && run.workflow_type === 'feedback' && runId;
@@ -779,14 +830,24 @@ function outcomePanel(job) {
       }
       report.replaceChildren(node('strong', '', data.ready ? 'Ready for human review' : 'Not ready for human review'));
       if (data.objective) infoRow(report, 'Objective', data.objective);
-      for (const reason of data.reasons) report.append(node('p', 'call-task', reason));
+      for (const reason of data.reasons.slice(0, 3)) report.append(node('p', 'call-task', reason));
+      if (data.reasons.length > 3) {
+        const more = disclosure('Show ' + (data.reasons.length - 3) + ' more reasons');
+        for (const reason of data.reasons.slice(3)) more.append(node('p', 'call-task', reason));
+        report.append(more);
+      }
+      const details = data.criteria?.length ? disclosure('Brief, reviewer and all required checks') : report;
+      if (details !== report) {
+        criterionEvidence(report, data.criteria, job);
+        report.append(details);
+      }
       const brief = data.requirements || {};
       for (const [key, label] of [['deliverable', 'Deliverable'], ['boundary', 'Scope'], ['acceptance', 'Acceptance criteria']]) {
-        if (brief[key]) infoRow(report, label, brief[key]);
+        if (brief[key]) infoRow(details, label, brief[key]);
       }
       const review = data.review;
-      if (review?.decision) infoRow(report, 'Review', [review.reviewer, review.decision, 'round ' + review.iteration].join(' · '));
-      for (const check of data.checks) infoRow(report, check.tool, [check.status, check.call_id].filter(Boolean).join(' · '));
+      if (review?.decision) infoRow(details, 'Review', [review.reviewer, review.decision, 'round ' + review.iteration].join(' · '));
+      for (const check of data.checks) infoRow(details, check.tool, [check.status, check.call_id].filter(Boolean).join(' · '));
       report.append(node('p', 'info-caption', 'Compared at ' + new Date().toLocaleTimeString() + '. Check again after edits.'));
     } catch (error) {
       report.replaceChildren(node('p', 'error-text', error.message));
@@ -846,7 +907,13 @@ function renderResults(job) {
       const outcome = ok ? 'Passed' : check.source_changed_during_check ? 'Source changed' : 'Failed';
       const target = i < run.checks.length - 3 ? prior : block;
       const invalid = check.exit_code === 0 && check.contract_passed === false;
-      target.append(node('div', 'check-result ' + (ok ? 'pass' : 'fail'), outcome + ' · exit ' + check.exit_code + ' · ' + check.argv.join(' ') + (invalid ? ' · output contract failed' : '')));
+      const result = node('div', 'check-result ' + (ok ? 'pass' : 'fail'), outcome + ' · exit ' + check.exit_code + ' · ' + check.argv.join(' ') + (invalid ? ' · output contract failed' : ''));
+      if (check.call_id) {
+        result.id = 'receipt-' + check.call_id;
+        result.tabIndex = -1;
+        result.append(node('div', 'muted', 'Receipt ' + check.call_id));
+      }
+      target.append(result);
     }
     if (run.checks.length > 3) block.append(prior);
     block.append(node('p', 'info-caption', 'Historical results; later source changes make them stale.'));

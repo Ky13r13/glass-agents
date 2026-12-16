@@ -32,3 +32,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: python -m unittest -v test_recovery test_recovery_process test_dashboard_recovery test_dashboard_results test_output_style
+      - name: Criterion evidence and human decisions
+        env:
+          PYTHONPATH: tests
+        run: python -m unittest -v test_criteria test_criteria_flow test_dashboard_criteria test_test_counts test_evidence test_revision_evidence test_criterion_memory

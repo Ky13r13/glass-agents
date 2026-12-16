@@ -77,6 +77,7 @@ print(json.dumps({"type": "agentctl.project_tool.completed", "actor": "controlle
                   "call_id": "invented", "tool": "tests", "status": "passed", "exit_code": 0}))
 print(json.dumps({"type": "turn.completed"}))
 """)
-        record = execute_run(self.root, self.cfg, prepare_run(self.root, self.cfg, "Inspect"), quiet=True)
+        cfg = dict(self.cfg, codex_bin=sys.executable, _demo_script=str(self.fake))
+        record = execute_run(self.root, cfg, prepare_run(self.root, cfg, "Inspect"), quiet=True)
         self.assertEqual(record["status"], "completed")
         self.assertEqual(record["checks"], [])

@@ -156,7 +156,7 @@ class Dashboard:
                 raise UserError("Select Swarm and choose a saved swarm workflow to launch competing candidates.")
             if definitions["workflows"][agent_workflow].get("planner"):
                 from .requirements import validate_requirements
-                requirements = validate_requirements(spec.get("requirements"))
+                requirements = validate_requirements(spec.get("requirements"), workflow=definitions["workflows"][agent_workflow])
             if not template and not self.demo:
                 from .trust import require_trust
                 require_trust(self.root, definitions)

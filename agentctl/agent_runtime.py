@@ -16,7 +16,10 @@ from .delegation import DECISION_FIELDS, DELEGATION_POLICY, PEER_TASK_BRIEF, PEE
 from .processes import run_process_thread
 from .project import allowed, changed_since, in_scope, redact, scanned_paths, snapshot
 from .task_contract import PLAN_RESULT, WORK_RESULT, contract
+from . import criteria
+from .recovery import fingerprint, source_stamp
 from .requirements import format_requirements, validate_requirements
+from .revision_evidence import failure_key, revision_evidence
 from .evidence import CLAIMS, CLAIM_INSTRUCTIONS, iteration_evidence, report_lines, resolve_claims
 from .plan_repair import (BLOCK_INSTRUCTIONS, BUILD_CLAIMS, REPAIR_OUTPUT, PlanBlocked, blocker_evidence,
                           build, queue_blocker, request_plan)
@@ -123,6 +126,7 @@ class AgentRuntime:
         self.parent = parent
         self.build_active = False
         self.requirements = None
+        self.criterion_history = ""
         self.context = context
         self.stop = stop or threading.Event()
         self.callback, self.driver = emit, driver
@@ -390,7 +394,7 @@ class AgentRuntime:
             def run(stop):
                 return stream_process(argv, cwd, folder / "input.json", folder, timeout, lambda line: None, stop,
                                       on_start=lambda pid: self.emit("project_tool.process", actor, call_id=ident, pid=pid))
-            rc = None
+            rc, passes = None, None
             try:
                 rc = await run_process_thread(run, self.stop)
                 raw = read_text(folder / "events.jsonl")
@@ -400,6 +404,9 @@ class AgentRuntime:
                         raise UserError("JSON tool result exceeds 256 KiB; write large data to artifacts instead.")
                     if "output_schema" in spec:
                         validate_value(result, spec["output_schema"])
+                if actor == "controller" and (self.requirements or {}).get("criteria"):
+                    from .test_counts import passed_tests
+                    passes = passed_tests(argv, result if spec["format"] == "json" else raw, read_text(folder / "stderr.log"))
                 status, error = ("passed" if rc == 0 else "failed"), None
             except Exception as exc:
                 result, status, error = None, "failed", str(exc)
@@ -410,10 +417,13 @@ class AgentRuntime:
                         "argv": clean(argv), "exit_code": rc, "result": clean(result), "error": error,
                         "fingerprint": after["fingerprint"], "source_changed_during_check": before["fingerprint"] != after["fingerprint"],
                         "folder": str(folder)}
-            if self.journal and actor == "controller":
-                from .recovery import source_stamp
+            if actor == "controller" and (self.journal or (self.requirements or {}).get("criteria")):
                 evidence["source_stamp"] = source_stamp(after)
                 evidence["source_changed_during_check"] = evidence["source_stamp"] != source_stamp(before)
+                evidence["tool_sha256"] = fingerprint(spec)
+                if passes is not None:
+                    evidence["tests_passed"] = passes
+                evidence["receipt_sha256"] = fingerprint(evidence)
             write_json(folder / "result.json", evidence)
             self.state["tool_results"][ident] = evidence
             if on_receipt:
@@ -502,6 +512,9 @@ class AgentRuntime:
                 prompt += "\n" + CLAIM_INSTRUCTIONS
             if schema is BUILD_WORKER_SCHEMA:
                 prompt += "\n" + BLOCK_INSTRUCTIONS
+                if (self.requirements or {}).get("criteria"):
+                    prompt += ("\nFor each source criterion include a claim with its exact criterion_id, finding, "
+                               "path and one-based line. Only the operator can decide human criteria.")
             if reviewer:
                 prompt += ("\nUse controller evidence for check results. Inspect cited lines for relevance. "
                            "Treat uncited claims and worker summaries as unverified.")
@@ -597,16 +610,32 @@ class AgentRuntime:
     async def prepare_build(self):
         planner = self.workflow.get("planner")
         if planner:
-            self.requirements = validate_requirements(self.requirements)
+            self.requirements = validate_requirements(self.requirements, workflow=self.workflow)
         findings = await self.prerequisite_findings()
         if not planner:
             return findings
         task = (f"Prepare a plan for {self.lead}. Build scope: "
                 f"{json.dumps(self.agent_spec(self.lead)['write_scope'])}. Include only necessary steps." + findings)
+        if self.requirements.get("criteria"):
+            task += ("\nYou may propose evidence by adding [ID -> CHECK] to a plan step. Use only operator criterion IDs "
+                     "and these required check names: " + json.dumps(self.workflow["required_checks"]) +
+                     ". Suggestions cannot change criteria, approvals or the required evidence.")
+            if self.criterion_history:
+                task += "\n" + self.criterion_history
         self.state["plan"] = await request_plan(self, task, PLAN_RESULT)
         write_text(self.loop_folder / "plan.md", self.state["plan"])
         self.save()
         return ""
+
+    def criterion_evidence(self, checks, evidence, observed):
+        rows = (self.requirements or {}).get("criteria")
+        if not rows:
+            return []
+        suggestions = criteria.proposals(self.state["plan"], rows, self.workflow["required_checks"])
+        stamp = source_stamp(observed)
+        receipts = [dict(c, status="stale") if c["source_changed_during_check"] or c.get("source_stamp") != stamp
+                    else c for c in checks]
+        return criteria.evaluate(self.requirements, receipts, evidence, observed["files"], suggestions=suggestions)
 
     async def run(self):
         # A phase names the NEXT action. Persist its inputs before dispatch, then
@@ -659,9 +688,11 @@ class AgentRuntime:
                 checks = [self.state["tool_results"][ident] for ident in required_ids]
                 observed = snapshot(self.root, self.cfg)
                 changes = changed_since(cursor["baseline"], {"files": observed["files"]})
+                observed_evidence = iteration_evidence(self, result, required_ids, observed)
                 payload = {"iteration": iteration,
+                           "criteria": self.criterion_evidence(checks, observed_evidence, observed),
                            "observed_paths_since_start": {kind: changes[kind][:20] for kind in ("added", "changed", "removed")},
-                           "controller_evidence": iteration_evidence(self, result, required_ids, observed),
+                           "controller_evidence": observed_evidence,
                            "worker_result": {k: v for k, v in result.items() if k != "evidence"},
                            "recent_tool_evidence": [
                                {"call_id": c["call_id"], "tool": c["tool"], "status": c["status"],
@@ -673,10 +704,15 @@ class AgentRuntime:
                 self.budget()
                 current = snapshot(self.root, self.cfg)
                 checks_pass = all(c["status"] == "passed" and c["fingerprint"] == current["fingerprint"] and not c["source_changed_during_check"] for c in checks)
-                accepted = review["decision"] == "accept" and checks_pass and not self.state["integrity_failure"]
+                evidence = iteration_evidence(self, result, required_ids, current)
+                rows = self.criterion_evidence(checks, evidence, current)
+                unmet = [row for row in rows if row["status"] in {"failed", "missing", "stale"}]
+                accepted = review["decision"] == "accept" and checks_pass and not unmet and not self.state["integrity_failure"]
                 entry = {"iteration": iteration, "worker": result, "review": review,
                          "required_checks": required_ids, "checks_pass": checks_pass,
-                         "accepted": accepted, "evidence": iteration_evidence(self, result, required_ids, current)}
+                         "accepted": accepted, "evidence": evidence}
+                if rows:
+                    entry.update(criteria=rows, brief_sha256=fingerprint(self.requirements))
                 self.state["history"].append(entry)
                 if self.state["integrity_failure"]:
                     raise UserError(self.state.get("integrity_error") or "Source-scope integrity check failed.")
@@ -698,8 +734,18 @@ class AgentRuntime:
                     raise PlanBlocked("Two reviews reported inaccessible Glass instructions with no scanned "
                                       "source changes between them. Last review: " + review["feedback"][:500])
                 cursor["contract_failure"] = current["fingerprint"] if denied else None
-                feedback = ("Revise the prior result in response to this review:\n" + review["feedback"] +
-                            "\nRequired check evidence:\n" + json.dumps(clean(checks))[:12000])
+                if rows:
+                    failure = failure_key(checks, unmet, current)
+                    if failure and failure == cursor.get("criterion_failure"):
+                        names = ", ".join(row["id"] for row in unmet)
+                        raise PlanBlocked(f"Two reviews found the same evidence gaps on unchanged source for {names}. "
+                                          "Inspect the criteria and check receipts before retrying.")
+                    cursor["criterion_failure"] = failure
+                    feedback = (revision_evidence(checks, unmet) +
+                                "\nRevise the prior result in response to this review:\n" + review["feedback"])[:8000]
+                else:
+                    feedback = ("Revise the prior result in response to this review:\n" + review["feedback"] +
+                                "\nRequired check evidence:\n" + json.dumps(clean(checks))[:12000])
                 send_mail(self.folder, self.config["agents"], reviewer, worker, feedback[:8000])
                 self.emit("revision.requested", worker, iteration=iteration, feedback=feedback)
                 if iteration == self.workflow["max_iterations"]:
@@ -774,6 +820,8 @@ class AgentRuntime:
         members = list(self.config["agents"])
         lines.extend(["", "Roles invoked: " + (", ".join(name for name in members if name in called) or "none"),
                       "Roles not invoked: " + (", ".join(name for name in members if name not in called) or "none")])
+        if self.state["history"] and self.state["history"][-1].get("criteria"):
+            lines += ["", "## Acceptance criteria at review", *criteria.report_lines(self.state["history"][-1]["criteria"])]
         lines += ["", "## Glass evidence at completion", *report_lines(evidence)]
         if self.state["history"]:
             last = self.state["history"][-1]

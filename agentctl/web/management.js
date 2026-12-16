@@ -1,5 +1,117 @@
 'use strict';
 
+function briefField(label, control) {
+  const field = node('label', 'field', label);
+  field.append(control);
+  return field;
+}
+
+function criteriaEditor(fields, acceptance, checks) {
+  const toggle = node('input'), label = node('label', 'criteria-toggle');
+  toggle.type = 'checkbox';
+  label.append(toggle, 'Link each criterion to evidence');
+  const editor = node('fieldset', 'criteria-editor');
+  editor.hidden = editor.disabled = true;
+  const items = node('div'), rows = [];
+  let sequence = 0;
+  const add = button('Add criterion', 'button secondary', () => addRow().text.focus());
+  editor.append(node('legend', '', 'Acceptance criteria'), items, add);
+  if (!checks.length) editor.append(node('p', 'muted', 'Readiness also requires a workflow check. Configure one in Teams.'));
+  fields.insertBefore(label, acceptance.parentElement);
+  fields.append(editor);
+
+  function validateIds() {
+    const used = new Set();
+    for (const {id} of rows) {
+      const name = id.value.trim();
+      id.setCustomValidity(!/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(name)
+        ? 'Start with a letter. Use letters, digits, hyphens or underscores.'
+        : used.has(name.toLowerCase()) ? 'Choose a different ID for this criterion.' : '');
+      used.add(name.toLowerCase());
+    }
+  }
+
+  function updateRows() {
+    add.disabled = rows.length >= 12;
+    rows.forEach(({remove, legend}, index) => {
+      legend.textContent = 'Criterion ' + (index + 1);
+      remove.hidden = rows.length === 1;
+      remove.setAttribute('aria-label', 'Remove criterion ' + (index + 1));
+    });
+    validateIds();
+  }
+
+  function addRow() {
+    const row = node('fieldset', 'criterion-row'), legend = node('legend');
+    const id = node('input'), text = node('textarea'), evidence = node('select');
+    id.required = text.required = evidence.required = true;
+    do { id.value = 'AC-' + (++sequence); } while (rows.some(r => r.id.value.trim().toUpperCase() === id.value));
+    id.maxLength = 40;
+    id.oninput = validateIds;
+    text.rows = 2;
+    text.maxLength = 400;
+    text.oninput = () => text.setCustomValidity(text.value.trim() ? '' : 'Describe the expected result.');
+    const options = [['', 'Choose evidence'], ...[...new Set(checks)].map(c => ['check:' + c, 'Check · ' + c]),
+      ['source', 'Source finding'], ['human', 'Human decision']];
+    for (const [value, title] of options) {
+      const option = node('option', '', title);
+      option.value = value;
+      evidence.append(option);
+    }
+    const test = node('input'), tests = node('label', 'criteria-toggle');
+    test.type = 'checkbox';
+    tests.append(test, 'Require the check to report at least one passing test');
+    const path = node('input'), source = briefField('Project file to cite', path);
+    path.placeholder = 'src/export.py';
+    path.maxLength = 400;
+    path.required = true;
+    path.oninput = () => {
+      const value = path.value.trim();
+      const invalid = /[\\:*?\[\]\x00-\x1f]/.test(value)
+        || value.split('/').some(part => ['', '.', '..', '.agentctl', '.git'].includes(part.toLowerCase()));
+      path.setCustomValidity(invalid ? 'Enter a project-relative file such as src/export.py.' : '');
+    };
+    const human = node('p', 'muted', 'Record the human decision in the terminal after reviewing the run.');
+    evidence.onchange = () => {
+      tests.hidden = !evidence.value.startsWith('check:');
+      source.hidden = path.disabled = evidence.value !== 'source';
+      human.hidden = evidence.value !== 'human';
+    };
+    evidence.onchange();
+    const remove = button('Remove', 'text-button', () => {
+      const index = rows.findIndex(r => r.id === id);
+      rows.splice(index, 1);
+      row.remove();
+      updateRows();
+      (rows[index]?.text || add).focus();
+    });
+    const header = node('div', 'criterion-fields');
+    header.append(briefField('ID', id), briefField('Evidence', evidence), remove);
+    row.append(legend, header, briefField('Expected result', text), source, tests, human);
+    items.append(row);
+    const entry = {id, text, evidence, path, test, remove, legend};
+    rows.push(entry);
+    updateRows();
+    return entry;
+  }
+
+  toggle.onchange = () => {
+    acceptance.parentElement.hidden = acceptance.disabled = toggle.checked;
+    editor.hidden = editor.disabled = !toggle.checked;
+    if (toggle.checked && !rows.length) addRow();
+  };
+  return () => rows.map(({id, text, evidence, path, test}) => {
+    const criterion = {id: id.value.trim(), text: text.value.trim()};
+    if (evidence.value === 'human') criterion.human = true;
+    else if (evidence.value === 'source') criterion.source = path.value.trim();
+    else {
+      criterion.check = evidence.value.slice('check:'.length);
+      if (test.checked) criterion.require_tests = true;
+    }
+    return criterion;
+  });
+}
+
 async function reviewedRequest(route, spec) {
   const dialog = $('access-review-dialog');
   if (dialog.open) throw new Error('Finish the current access review first.');
@@ -11,27 +123,41 @@ async function reviewedRequest(route, spec) {
     $('requirements-goal').textContent = spec.goal;
     const fields = $('requirements-fields');
     fields.replaceChildren();
+    const answers = {};
     for (const [key, question] of Object.entries(plan.requirement_questions)) {
-      const label = node('label', 'field', question);
       const answer = document.createElement('textarea');
       answer.name = key;
       answer.rows = 2;
       answer.maxLength = 800;
       answer.required = true;
       answer.oninput = () => answer.setCustomValidity(answer.value.trim() ? '' : 'Enter a requirement.');
-      label.append(answer);
-      fields.append(label);
+      fields.append(briefField(question, answer));
+      answers[key] = answer;
     }
+    const criteria = plan.supports_criteria && criteriaEditor(fields, answers.acceptance, plan.required_checks);
     intake.returnValue = '';
     intake.showModal();
     await new Promise(resolve => intake.addEventListener('close', resolve, {once: true}));
     if (intake.returnValue !== 'continue') return null;
-    const requirements = Object.fromEntries([...fields.querySelectorAll('textarea')].map(a => [a.name, a.value.trim()]));
+    const requirements = {};
+    for (const [key, input] of Object.entries(answers)) {
+      if (!input.disabled) requirements[key] = input.value.trim();
+    }
+    if (criteria && answers.acceptance.disabled) requirements.criteria = criteria();
     return reviewedRequest(route, {...spec, requirements});
   }
   const content = $('access-review-content');
   content.replaceChildren(node('p', 'mono', plan.project));
   if (spec.goal) content.append(node('p', 'muted access-task', spec.goal));
+  if (spec.requirements?.criteria) {
+    const criteria = disclosure('Review acceptance criteria');
+    for (const item of spec.requirements.criteria) {
+      const evidence = item.check ? 'Check · ' + item.check + (item.require_tests ? ' · passing tests required' : '')
+        : item.source ? 'Source · ' + item.source : 'Human decision';
+      infoRow(criteria, item.id, item.text + '\n' + evidence);
+    }
+    content.append(criteria);
+  }
   for (const role of plan.roles) {
     const block = node('section', 'access-role');
     block.append(node('h3', '', role.name + ' · ' + (BACKENDS[role.backend] || role.backend)),
@@ -46,7 +172,7 @@ async function reviewedRequest(route, spec) {
     content.append(block);
   }
   if (plan.includes.length) content.append(node('p', '', 'Included files · ' + plan.includes.join(', ')));
-  if (plan.required_checks.length) content.append(node('p', '', 'Required checks · ' + plan.required_checks.join(', ')));
+  if (plan.required_checks.length) content.append(node('p', '', 'Required checks run on the project host · ' + plan.required_checks.join(', ')));
   if (!plan.commands_approved) content.append(node('p', 'error-text', 'Approve this project’s commands in Teams before launching.'));
   $('access-review-approve').disabled = !plan.commands_approved;
   dialog.returnValue = '';

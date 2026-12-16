@@ -60,10 +60,13 @@ def review(root, cfg, spec):
         roles.append(role(root, cfg, "Agent", backend, spec.get("model"), scope, [], []))
     trust = trust_status(root, config)
     from .requirements import QUESTIONS
-    fields = {"requirement_questions": QUESTIONS} if config.get("workflows", {}).get(workflow, {}).get("planner") else {}
+    selected = config.get("workflows", {}).get(workflow, {})
+    fields = {}
+    if selected.get("planner"):
+        fields.update(requirement_questions=QUESTIONS, supports_criteria=selected.get("type") == "feedback")
     return {**fields, "project": str(root), "roles": roles, "revision": revision,
             "includes": spec.get("includes", []), "commands_approved": trust["trusted"],
-            "required_checks": config.get("workflows", {}).get(workflow, {}).get("required_checks", [])}
+            "required_checks": selected.get("required_checks", [])}
 
 
 def role(root, cfg, name, backend, model, scope, tools, servers):

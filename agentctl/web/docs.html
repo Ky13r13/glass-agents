@@ -59,6 +59,8 @@
       <dd>In <strong>Teams → Agent library</strong>, select the agent and click <strong>Export agent</strong>. Open the destination project, click <strong>Import agent</strong>, review its instructions and write scope, and save it. Configure peers and project tools in the destination. The export carries the definition, while run history stays in the original project.</dd>
       <dt>Monitor, check, or continue</dt>
       <dd>Select a run in <strong>Agents</strong> to see its communication map and evidence. Use <strong>Activity</strong> for events, <strong>Results</strong> for output and checks, and <strong>Details</strong> for the runtime and launch information. Use <strong>Stop</strong> to cancel a dashboard-owned run, or select an agent in a live managed run to send it a message. Use <strong>History</strong> to find finished runs. A follow-up starts a fresh run with the previous task and reported result.</dd>
+      <dt>Review each acceptance criterion</dt>
+      <dd>For planned feedback, choose <strong>Link each criterion to evidence</strong>. Give each condition an ID. Choose a required check, an exact source file or a human decision. In <strong>Results → Check readiness</strong>, select a check ID to inspect its receipt. Read source excerpts for relevance. Record human decisions with <code>agentctl decide</code> and check readiness again. The planner may see recent gaps for matching checks. Every run needs its own evidence.</dd>
     </dl>
     <p>For terminal workflows, <code>agentctl workflow list</code> lists the built-in templates. Use <code>agentctl agents validate</code> to check managed definitions without launching an agent. <code>agentctl --help</code> lists the available commands.</p>
   </section>
@@ -70,6 +72,7 @@
 
   <section class="panel docs-section" id="docs-security">
     <h2>Verify access before running</h2>
+    <p>Required project checks run on the project host. Review the exact commands and the project code they load before granting trust.</p>
     <p>To enforce a read boundary, use a VM or separate non-admin OS account with access only to the files the agent needs. A Python virtual environment isolates dependencies.</p>
     <ol>
       <li><strong>Check the actual folder.</strong> Confirm the resolved project state path in <strong>Connections → Storage</strong>. Start with a test folder containing only files you intend to share. Keep secrets outside it.</li>
