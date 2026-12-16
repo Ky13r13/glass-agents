@@ -1,6 +1,6 @@
 # Give Glass persistent memory and disposable workspaces
 
-**Keep the evidence across runs. Give each task a clean place to work.** Glass can already remember which checks caused trouble. Required checks still execute on the project host with the launching account's permissions. Use only trusted commands and trusted projects. A Git worktree keeps changes separate. It cannot confine a process.
+**Use a disposable Docker check for a fixed regression command.** Glass starts a fresh container for each invocation. It records the result on the host and discards everything written inside. Checks without a `sandbox` policy still execute on the project host. Provider sessions, agent tools, MCP servers and manual `agentctl verify` commands keep their existing permissions. Review those independently.
 
 ## What persists today
 
@@ -28,17 +28,23 @@ This is a deterministic lookup with no extra model request. It cannot change the
 | [Conversation sessions](https://openai.github.io/openai-agents-python/sessions/) store dialogue separately from live files. | Recover the operation from recorded state. Start a fresh conversation when a compact handoff suffices. Never infer file state from a transcript. |
 | [Agent memory](https://openai.github.io/openai-agents-python/sandbox/memory/) extracts compact notes and consolidates lessons across conversations that share storage. | Use the check index first. If richer memory becomes useful, partition it by project and trust boundary. Keep source references, creation time and expiry on each lesson. Recheck the references before retrieval. |
 
-## First sandbox milestone, proposed
+## Disposable checks today
 
-Start with a single approved regression check. Keep the standard-library controller independent of the SDK. Use an optional adapter for a configured [sandbox backend](https://openai.github.io/openai-agents-python/sandbox/clients/). On Windows, test an isolated container or a hosted sandbox with an explicitly approved destination. Uploading code requires its own decision.
+Start with the [worked example](REFERENCE.md#run-a-disposable-docker-check) and one test you can run offline. Choose a trusted, locally installed Linux image with Python 3, the dependencies needed by the test and no declared volumes. Glass requires a local Docker engine with cgroup v2 limits and a Docker CLI outside the checkout. Linux uses `unix:///var/run/docker.sock`. Windows uses the local `docker_engine` named pipe with Linux containers. Linux CI runs the real backend. Windows CI exercises policy and the client boundary with fixtures.
 
-1. **Prepare** an immutable baseline and a manifest of approved inputs. Exclude credentials, the host environment, Git metadata, private Glass state and files outside the manifest. Display the target and policy before launch.
-2. **Provision** a disposable non-admin workspace with no live checkout mount, outbound access denied by default, and explicit CPU, memory, disk and time limits. If that policy cannot be enforced, stop before dispatch. Never fall back to the host automatically.
-3. **Run** the approved argument array with bounded output, both streams drained and cancellation propagated. Keep the provider credentials, approval store, journal and trusted receipt writer outside the workspace.
-4. **Recover** by matching operation, workspace identity, policy, base and remaining budget. On uncertain effects, stop for inspection. Expire abandoned workspaces and clean up on cancellation.
-5. **Return** a check receipt and any proposed patch. Verify paths, scope, base and artifacts outside the workspace. Keep integration exclusive. Recheck the combined change in a fresh environment before asking the operator to apply it.
+1. **Review the inputs.** Approve the command, timeout, full image ID and explicit files together. Validation and preparation do not contact Docker. At execution, the feedback controller inspects each image once before calling a provider. Glass uses a private Docker client configuration and a fixed local endpoint. It never pulls an image or retries a sandbox command on the host.
+2. **Copy the minimum.** Glass checks up to 256 selected source files against the current scan, with a 16 MiB total input cap. Ignored files, private paths, links and unsupported or changed files block staging. The controller sends the argument list and UTF-8 contents through stdin. No live checkout, credentials directory or Docker socket is mounted. Inspect selected files for embedded secrets. Path filters cannot recognize every secret.
+3. **Enforce the policy.** The container runs as UID and GID 65534 with capabilities dropped, new privileges disabled, a read-only root and [loopback networking only](https://docs.docker.com/engine/network/drivers/none/). Glass requests [one CPU and 512 MiB of memory](https://docs.docker.com/engine/containers/resource_constraints/), a 64-process cap, and [temporary filesystems](https://docs.docker.com/engine/storage/tmpfs/) of 64 MiB at `/workspace` and 16 MiB at `/tmp`. The bootstrap checks the effective restrictions before materializing files. Run scripts through an interpreter because the temporary directories are mounted with `noexec`.
+4. **Collect evidence.** The host drains both pipes under the usual combined 16 MiB output cap. The check runs from `/workspace` with closed stdin. The receipt records the image ID, manifest digest, count of copied files, execution ID and completion state alongside the exit code and contract result. A passing check still needs current source and the other required evidence. Command output may contain sensitive data.
+5. **Dispose.** Each invocation uses a random container name and [automatic removal](https://docs.docker.com/reference/cli/docker/container/run/). Glass also checks for a remaining container using its unique execution label and removes that container by ID. A separate in-container deadline handles an abandoned client. If the daemon becomes unreachable, inspect the reported container and operation before retrying. Missing cleanup confirmation cannot produce a passing check.
 
-**Release gate.** Demonstrate that a harmless fixture cannot read a host-only marker, write outside the workspace or reach an unapproved endpoint. Exercise cancellation, an expired session, a changed base and unavailable isolation. Prove that a rejected patch leaves the checkout untouched. Keep the sandbox option unavailable until the selected backend passes these tests.
+For an interrupted operation, use `agentctl recover RUN_ID`. Glass can reuse a completed receipt at a safe boundary when the image policy, file hashes, checkout, tool definition and trust still match. It blocks an in-flight action with an unknown result. It never resumes a partially modified container.
+
+The [Docker suite](../tests/test_sandbox_docker.py) checks host-only markers, disposable writes, network isolation, resource controls, cancellation, timeout and abandoned workspace expiry. The [offline suite](../tests/test_sandbox.py) checks input selection, stale evidence, missing Docker, revoked trust and cleanup errors. The local engine, client, image and host controller remain trusted. Use a separate machine or VM where that trust is unsuitable.
+
+## Next milestone, isolated writers
+
+Give the worker a disposable copy of an approved baseline. Return a patch to the host, validate paths, scope and base independently, then recheck the combined change in a fresh workspace. Keep integration exclusive and require an explicit apply decision. A changed base, an out-of-scope file or a rejected patch must leave the operator's checkout untouched.
 
 ## Measure whether it helps
 

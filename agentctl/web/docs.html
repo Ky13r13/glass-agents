@@ -72,7 +72,7 @@
 
   <section class="panel docs-section" id="docs-security">
     <h2>Verify access before running</h2>
-    <p>Required project checks run on the project host. Review the exact commands and the project code they load before granting trust.</p>
+    <p>In <strong>Review access</strong>, check which commands run on the project host and which use disposable Docker containers. For Docker, inspect the image ID, copied files and timeout. Each check gets a fresh container with networking disabled and no live project mount. This setting applies only to that check. Agents keep their configured permissions, and manual verification runs on the project host.</p>
     <p>To enforce a read boundary, use a VM or separate non-admin OS account with access only to the files the agent needs. A Python virtual environment isolates dependencies.</p>
     <ol>
       <li><strong>Check the actual folder.</strong> Confirm the resolved project state path in <strong>Connections → Storage</strong>. Start with a test folder containing only files you intend to share. Keep secrets outside it.</li>

@@ -862,7 +862,8 @@ function outcomePanel(job) {
   return panel;
 }
 function checkPassed(check) {
-  return check.exit_code === 0 && check.contract_passed !== false && !check.source_changed_during_check;
+  return check.exit_code === 0 && check.contract_passed !== false && !check.source_changed_during_check
+    && check.sandbox?.completed !== false;
 }
 function renderResults(job) {
   const run = job.run || {};
@@ -902,12 +903,26 @@ function renderResults(job) {
   block.append(node('h3', '', 'Verification'));
   if ((run.checks || []).length) {
     const prior = disclosure('Show earlier checks');
+    const hasSandbox = run.checks.some(check => check.sandbox);
     for (const [i, check] of run.checks.entries()) {
       const ok = checkPassed(check);
       const outcome = ok ? 'Passed' : check.source_changed_during_check ? 'Source changed' : 'Failed';
       const target = i < run.checks.length - 3 ? prior : block;
       const invalid = check.exit_code === 0 && check.contract_passed === false;
-      const result = node('div', 'check-result ' + (ok ? 'pass' : 'fail'), outcome + ' · exit ' + check.exit_code + ' · ' + check.argv.join(' ') + (invalid ? ' · output contract failed' : ''));
+      const incomplete = check.sandbox?.completed === false;
+      const status = incomplete ? 'Docker check incomplete' : outcome + ' · exit ' + check.exit_code;
+      const result = node('div', 'check-result ' + (ok ? 'pass' : 'fail'), status + ' · ' + check.argv.join(' ') + (invalid ? ' · output contract failed' : ''));
+      if (check.sandbox?.backend === 'docker') {
+        const sandbox = check.sandbox;
+        if (check.error) result.append(node('div', '', clip(check.error, 320)));
+        const details = disclosure('Docker sandbox' + (check.tool ? ' · ' + check.tool : ''));
+        infoRow(details, 'Image ID', sandbox.image);
+        if (sandbox.manifest_sha256) infoRow(details, 'Input manifest SHA-256', sandbox.manifest_sha256);
+        if (Number.isInteger(sandbox.file_count)) infoRow(details, 'Files copied in', String(sandbox.file_count));
+        result.append(details);
+      } else if (hasSandbox) {
+        result.append(node('div', 'muted', 'Project host'));
+      }
       if (check.call_id) {
         result.id = 'receipt-' + check.call_id;
         result.tabIndex = -1;
@@ -925,7 +940,7 @@ function renderResults(job) {
     const submit = node('button', 'button secondary small', state.verifying ? 'Checking…' : 'Run check'); submit.disabled = state.verifying;
     form.append(input, submit);
     form.addEventListener('submit', async e => { e.preventDefault(); try { await api('/api/verify', {id: job.id, command: input.value}); toast('Verification started.'); await refresh(); } catch (err) { toast(err.message); } });
-    block.append(form);
+    block.append(node('p', 'info-caption', 'Manual checks run on the project host.'), form);
   }
   const records = disclosure('Files, usage and raw output');
   block.append(records);

@@ -71,6 +71,8 @@ The dashboard holds a project controller lock and takes the operation lock while
 
 [processes.py](../agentctl/processes.py) manages POSIX process groups and [Windows Job Objects](../agentctl/windows_process.py). The scripted runner drains stdout and stderr together, checks cancellation and deadlines, and limits their combined output to 16 MiB. The Codex planner writes its requests in order on a separate thread so a child that stops reading stdin cannot prevent cancellation.
 
+[Disposable checks](SANDBOX_AND_MEMORY.md) use the same process runner to drive a local Docker client. A tool can opt in by naming a local image ID and an explicit input list. [sandbox.py](../agentctl/sandbox.py) checks each file against the current snapshot and sends the bytes over stdin. The container has no live project mount. Only stdout, stderr and the exit status return. Glass writes the receipt and validates its image and manifest during readiness and recovery. The provider, manual verification and other host commands keep their own execution policies.
+
 [feedback_worker.py](../agentctl/feedback_worker.py) starts the controller in a child process. [AgentRuntime](../agentctl/agent_runtime.py) owns the workflow state, including budgets, role assignments, tool receipts, messages and review history. It runs prerequisites before the lead. A workflow with a planner first validates the operator's requirements and passes prerequisite findings to a read-only planning call.
 
 - [codex_plan.py](../agentctl/codex_plan.py) sends the request inline. A completed Codex turn missing a native plan gets one more turn in the same thread. Failed or interrupted turns stop immediately.

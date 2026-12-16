@@ -136,6 +136,7 @@ class AgentRuntime:
             self.deadline = time.monotonic() + journal.remaining()
         self.event_guard = threading.RLock()
         self.action_guard = ActionGuard()
+        self.inspected_images = set()
         self.operator_access = None
         self.active_specs = {}
         self.loop_folder = self.folder / "loop"
@@ -359,6 +360,15 @@ class AgentRuntime:
         if name not in self.config["tools"] or (actor != "controller" and name not in self.agent_spec(actor)["project_tools"]):
             raise UserError("Project command is not assigned to this agent.")
         spec = self.config["tools"][name]
+        isolation = None
+        if "sandbox" in spec:
+            from .agent_config import validate_sandbox
+            from .trust import require_trust
+            validate_sandbox(name, spec)
+            if actor != "controller" or args or name not in self.workflow["required_checks"]:
+                raise UserError("Disposable checks require a fixed controller invocation.")
+            require_trust(self.parent.root if self.parent else self.root, self.config)
+            isolation = {"backend": "docker", "image": spec["sandbox"]["image"], "completed": False}
         validate_value(args, spec["input_schema"])
         async with self.action_guard.hold():
             ident = new_id()
@@ -388,12 +398,20 @@ class AgentRuntime:
             if not cwd.resolve().is_relative_to(self.root) or any(is_link(p) for p in [cwd, *list(cwd.parents)[:len(Path(spec["cwd"]).parts)]]):
                 raise UserError("Project tool cwd escapes the project or uses a symlink.")
             before = snapshot(self.root, self.cfg)
-            self.emit("project_tool.started", actor, call_id=ident, tool=name, argv=argv, cwd=str(cwd))
+            target = {"sandbox": isolation} if isolation is not None else {}
+            self.emit("project_tool.started", actor, call_id=ident, tool=name, argv=argv,
+                      cwd="/workspace" if isolation else str(cwd), **target)
             from .runner import stream_process
             timeout = max(0.05, min(spec["timeout_seconds"], self.deadline - time.monotonic()))
             def run(stop):
+                def started(pid):
+                    self.emit("project_tool.process", actor, call_id=ident, pid=pid)
+                if isolation is not None:
+                    from .sandbox import run_check
+                    return run_check(self.root, self.folder.name, spec, before, folder, timeout, stop,
+                                     started, isolation, self.inspected_images)
                 return stream_process(argv, cwd, folder / "input.json", folder, timeout, lambda line: None, stop,
-                                      on_start=lambda pid: self.emit("project_tool.process", actor, call_id=ident, pid=pid))
+                                      on_start=started)
             rc, passes = None, None
             try:
                 rc = await run_process_thread(run, self.stop)
@@ -416,8 +434,8 @@ class AgentRuntime:
             evidence = {"call_id": ident, "tool": name, "actor": actor, "status": status,
                         "argv": clean(argv), "exit_code": rc, "result": clean(result), "error": error,
                         "fingerprint": after["fingerprint"], "source_changed_during_check": before["fingerprint"] != after["fingerprint"],
-                        "folder": str(folder)}
-            if actor == "controller" and (self.journal or (self.requirements or {}).get("criteria")):
+                        "folder": str(folder), **target}
+            if actor == "controller" and (self.journal or isolation or (self.requirements or {}).get("criteria")):
                 evidence["source_stamp"] = source_stamp(after)
                 evidence["source_changed_during_check"] = evidence["source_stamp"] != source_stamp(before)
                 evidence["tool_sha256"] = fingerprint(spec)
@@ -608,6 +626,21 @@ class AgentRuntime:
         return "\n\nPrerequisite findings:\n" + "\n".join(findings) if findings else ""
 
     async def prepare_build(self):
+        # Inspect each immutable image once before spending any provider calls.
+        # Validation and --prepare-only never start a Docker client.
+        for name in self.workflow["required_checks"]:
+            spec = self.config["tools"][name]
+            image = spec.get("sandbox", {}).get("image")
+            if image and image not in self.inspected_images:
+                from .sandbox import inspect_image
+                self.budget()
+                timeout = min(spec["timeout_seconds"], self.deadline - time.monotonic())
+                try:
+                    await run_process_thread(lambda stop: inspect_image(self.root, image, timeout, stop), self.stop)
+                except (OSError, UserError) as exc:
+                    self.budget()
+                    raise PlanBlocked(f"Cannot start Docker check {name}. {exc}") from exc
+                self.inspected_images.add(image)
         planner = self.workflow.get("planner")
         if planner:
             self.requirements = validate_requirements(self.requirements, workflow=self.workflow)
@@ -661,6 +694,10 @@ class AgentRuntime:
         try:
             while phase != "finish":
                 self.budget()
+                if phase in {"check", "review"} and cursor.get("checks"):
+                    last = self.state["tool_results"][cursor["checks"][-1]]
+                    if last.get("sandbox", {}).get("completed") is False:
+                        raise PlanBlocked(f"Docker check {last['tool']} could not finish. {last.get('error')}")
                 if self.journal:
                     self.journal.dispatch(phase)
                 if phase == "prepare":

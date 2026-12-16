@@ -172,7 +172,8 @@ def prepare_run(root, cfg, goal, backend="codex", permission="workspace-write", 
 
 def _managed_check(event, command):
     return {
-        **{key: event[key] for key in ("tests_passed", "source_stamp", "tool_sha256", "receipt_sha256") if key in event},
+        **{key: event[key] for key in ("tests_passed", "source_stamp", "tool_sha256", "receipt_sha256", "sandbox")
+           if key in event},
         "argv": command.get("argv", [event.get("tool", "project-tool")]),
         "started": command.get("started"), "finished": event.get("time"),
         "exit_code": event.get("exit_code") if event.get("exit_code") is not None else 124,
@@ -255,6 +256,9 @@ def execute_run(root, cfg, record, stop=None, handoff=True, quiet=False, observe
         agents = json.loads(frozen_text)
         if not source.is_file() or digest(read_text(source)) != record.get("agents_config_sha256"):
             raise UserError("Project agent definitions changed since preparation. Prepare a fresh agents run.")
+        if any("sandbox" in tool for tool in agents["tools"].values()):
+            from .trust import require_trust
+            require_trust(root, agents)
     if backend == "codex-local":
         if cfg["ollama_url"].rstrip("/") not in {"http://127.0.0.1:11434", "http://localhost:11434"}:
             raise UserError("The experimental codex-local route currently requires Ollama on port 11434. The plain local backend supports custom loopback ports.")

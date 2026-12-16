@@ -50,7 +50,9 @@ Use the [CSV walkthrough](REFERENCE.md#link-acceptance-criteria-to-evidence) to 
 
 Represent steps with stable IDs, prerequisites, a responsible role, read and write scopes, expected outputs and criterion IDs. Validate the graph before dispatch. Start with one writer and parallel readers. Preserve completed independent steps when a later assumption fails. Stop repeated revisions that produce the same failure against unchanged files.
 
-Structured workflows already stop after two reviews with the same evidence gaps and check outcomes on unchanged source. [Retry tests](../tests/test_revision_evidence.py) cover changed inputs and compact failure summaries. Extend this to individual plan steps. Before dispatching project commands in a [disposable sandbox](SANDBOX_AND_MEMORY.md), verify isolation, resource limits and recovery behavior. Keep an explicit execution target for each step.
+Structured workflows already stop after two reviews with the same evidence gaps and check outcomes on unchanged source. [Retry tests](../tests/test_revision_evidence.py) cover changed inputs and compact failure summaries. Extend this to individual plan steps.
+
+**Disposable checks implemented.** An approved controller check can run in a fresh [local Docker sandbox](SANDBOX_AND_MEMORY.md). [Offline tests](../tests/test_sandbox.py) cover approval, staging, receipt validation and recovery. [Linux Docker tests](../tests/test_sandbox_docker.py) exercise real isolation, timeout, cancellation and expiry. The next sandbox milestone is a writer that returns a scoped patch for separate review and integration.
 
 **Exit test.** Reject a cycle or a scope expansion before any provider call. When one fixture fails, unrelated completed steps remain valid, dependent steps wait, and the controller stops at the configured retry limit with a concrete blocker.
 

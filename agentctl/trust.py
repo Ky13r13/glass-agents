@@ -18,8 +18,15 @@ MAX_APPROVALS_PER_PROJECT = 20
 
 def execution_surface(config):
     """The parts of an agent configuration that start processes or contact servers."""
-    tools = {name: {"argv": spec["argv"], "cwd": spec.get("cwd", ".")}
-             for name, spec in sorted(config.get("tools", {}).items())}
+    tools = {}
+    for name, spec in sorted(config.get("tools", {}).items()):
+        # Keep existing approvals for unchanged host tools. Switching execution targets
+        # or changing the sandbox inputs, limits or image requires fresh approval.
+        tool = {"argv": spec["argv"], "cwd": spec.get("cwd", ".")}
+        if "sandbox" in spec:
+            from .sandbox import LIMITS
+            tool.update(sandbox=spec["sandbox"], timeout_seconds=spec.get("timeout_seconds", 120), limits=LIMITS)
+        tools[name] = tool
     servers = {name: spec for name, spec in sorted(config.get("mcp_servers", {}).items())}
     return {"tools": tools, "mcp_servers": servers}
 
@@ -53,7 +60,13 @@ def describe(surface):
     """A readable, redacted listing for the operator to review."""
     lines = []
     for name, spec in surface["tools"].items():
-        lines.append(f"  tool {name}: {json.dumps(spec['argv'], ensure_ascii=False)} (cwd {spec['cwd']})")
+        target = "Disposable Docker" if "sandbox" in spec else "Project host"
+        lines.append(f"  tool {name} · {target} · {json.dumps(spec['argv'], ensure_ascii=False)} (cwd {spec['cwd']})")
+        if "sandbox" in spec:
+            policy = spec["sandbox"]
+            lines += [f"    Local image {policy['image']}", "    Network disabled · no host mounts · no host fallback",
+                      f"    {spec['limits']} · {spec['timeout_seconds']}s timeout",
+                      f"    Input files {json.dumps(policy['files'], ensure_ascii=False)}"]
     for name, spec in surface["mcp_servers"].items():
         lines.append(f"  MCP server {name}: {json.dumps(spec, ensure_ascii=False, sort_keys=True)}")
     return redact("\n".join(lines))

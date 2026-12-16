@@ -8,6 +8,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 |---|---|
 | `agents init` | Attach portable managed agent definitions to the exact selected project directory. |
 | `agents list` / `agents validate` | Inspect roles, tools, workflow limits and optional runtime availability without launching agents. |
+| `agents trust [--config PATH]` | Review and approve the project's commands and MCP servers, including [Docker checks](#run-a-disposable-docker-check). |
 | `agents run GOAL [--workflow default] [--config PATH] [--prepare-only]` | Run the selected workflow: worker/check/reviewer feedback, or a swarm. |
 | `agents run GOAL --deliverable TEXT --boundary TEXT --criteria FILE` | [Link acceptance criteria to evidence](#link-acceptance-criteria-to-evidence) in a planned feedback workflow. |
 | `agents run GOAL --workflow SWARM [--replicas N] [--rounds N]` | Run parallel candidates in isolated Git worktrees; override copies per candidate (1–10) or maximum rounds (1–20). |
@@ -32,7 +33,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `recover ID [--json] [--continue]` | Preview the next safe step of an interrupted feedback run. Only `--continue` starts work. |
 | `checkpoint --note TEXT --next TEXT` | Save current source state and next action. |
 | `resume [FOLLOWUP]` | Build a fresh continuation from the saved handoff. |
-| `verify ID -- COMMAND ARG...` | Run a check directly, without a shell; persist evidence. |
+| `verify ID -- COMMAND ARG...` | Run a command directly on the host and save its evidence. |
 | `workflow list` | List built-in workflows. |
 | `workflow export NAME [--backend BACKEND] [--model NAME] [--write-scope PATH]` | Print editable agent configuration as JSON. |
 | `workflow run NAME --goal GOAL [--include PATH] [--write-scope PATH] [--dry-run]` | Run the template or preview its configuration as JSON. |
@@ -46,6 +47,57 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 Feedback reviewers and swarm critics assess maintainability alongside correctness. They check the normal entry point, unnecessary indirection, and test discovery and regression coverage. Reviewers can request revision after passing checks.
 
 `codex-local` is experimental and read-only. The `local` backend is a read-only analyst. Within a managed workflow it can request actions from Glass through structured responses. Select a new `start` task to move from an earlier read-only continuation to an editing task.
+
+## Run a disposable Docker check
+
+**Only the selected controller check runs in Docker.** Agent turns, provider tools and MCP servers retain their own access. Other project commands and `agentctl verify` run on the host. Glass never retries a Docker check on the host.
+
+Start in a fresh Glass checkout with the managed dependencies installed. The example uses three files already in this repository and the starter team's Claude SDK roles. You need a local Linux Docker engine with cgroup v2 and a trusted Python 3 image with no declared volumes.
+
+1. [Inspect the local image](https://docs.docker.com/reference/cli/docker/image/inspect/) you intend to use. This example assumes `python:3.11-slim` is already present. On native Windows replace `unix:///var/run/docker.sock` with `npipe:////./pipe/docker_engine`.
+
+   ~~~sh
+   docker --host unix:///var/run/docker.sock image inspect --format '{{.ID}}' python:3.11-slim
+   ~~~
+
+2. Run `agentctl agents init`. In the new `.agentctl/agents.json`, replace the empty `tools` object with the object below. Replace `IMAGE_ID` with the full `sha256:` ID printed above. Glass never pulls images.
+
+   ~~~json
+   {
+     "counts": {
+       "argv": ["python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_test_counts.py"],
+       "timeout_seconds": 60,
+       "sandbox": {
+         "backend": "docker",
+         "image": "IMAGE_ID",
+         "files": ["agentctl/__init__.py", "agentctl/test_counts.py", "tests/test_test_counts.py"]
+       }
+     }
+   }
+   ~~~
+
+3. Set `workflows.default.required_checks` to `["counts"]` and `agents.worker.write_scope` to `[]` for this read-only task. Leave `project_tools` empty. Save the following criterion as `.agentctl/counts.json`.
+
+   ~~~json
+   [{"id":"AC-counts","text":"The test-count suite reports passing tests.","check":"counts","require_tests":true}]
+   ~~~
+
+4. Review the approval prompt. Proceed only if the command, image, files and limits match your intent. Validation, trust and preparation launch neither Docker nor a model.
+
+   ~~~sh
+   agentctl agents validate
+   agentctl agents trust
+   agentctl agents run "Review test-count handling" --deliverable "Report the cases covered" --boundary "Read only. Leave files unchanged." --criteria .agentctl/counts.json --prepare-only
+   ~~~
+
+5. Inspect the packet and configure provider authentication before execution. Replace `RUN_ID` with the printed ID. Look for the image ID and manifest hash in `checks[].sandbox` and the reported pass count under `criteria`.
+
+   ~~~sh
+   agentctl run RUN_ID
+   agentctl readiness RUN_ID --json
+   ~~~
+
+Use fixed arguments, the default working directory and no dynamic inputs or context. List 1–256 distinct, non-hidden project files with forward slashes. Glass checks them against the source scan at execution and rejects links, globs and private paths. Inputs total at most 16 MiB. Check edits stay in the disposable workspace. Changing the image, file list, command, timeout or limits requires matching approval. See [sandbox limits and cleanup](SANDBOX_AND_MEMORY.md).
 
 ## Recover an interrupted feedback run
 
@@ -242,7 +294,7 @@ Managed agent declarations accept `"skills": ["ponytail"]`. The `agents list` an
 
 ## Exit codes and failure records
 
-Normal success is exit 0. Managed runs return 0 only when the outcome is `accepted` for feedback or swarm or `completed` for a single workflow whose required checks passed. `checks_failed`, `rejected`, `limit_reached`, `failed` and `cancelled` return 1. `agents apply` returns 1 when integration checks fail. Failed scripted runs return 1. Invalid arguments or configuration usually return 2. `verify` returns a conventional nonzero check code when possible. An interrupted top-level command returns 130, though an interrupted active run can return 1 after persisting its cancellation state.
+Normal success is exit 0. Managed runs return 0 only when the outcome is `accepted` for feedback or swarm or `completed` for a single workflow whose required checks passed. `blocked`, `checks_failed`, `rejected`, `limit_reached`, `failed` and `cancelled` return 1. `agents apply` returns 1 when integration checks fail. Failed scripted runs return 1. Invalid arguments or configuration usually return 2. `verify` returns a conventional nonzero check code when possible. An interrupted top-level command returns 130, though an interrupted active run can return 1 after persisting its cancellation state.
 
 Glass does not automatically restart a failed run. A managed run can include a second Codex planning turn, step corrections and review iterations. Swarm integration (`apply_winner` or `agents apply`) refuses to apply a patch if scanned project files changed since the swarm started. After a crash, a record can remain `running`. Inspect its artifacts and start a fresh continuation. Locks are released by the OS when the holding process exits. Do not delete the SQLite file to clear a lock.
 

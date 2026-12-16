@@ -100,9 +100,10 @@ class Journal:
         return max(0, self.data["expires"] - time.time())
 
 
-def _receipts(record, data, spec, current):
+def _receipts(record, data, spec, current, tools):
     """A log line alone cannot replace a durable controller receipt."""
     from .agent_runtime import clean
+    from .sandbox import matches
     ids = data["cursor"].get("checks", [])
     required = spec["required_checks"]
     if data["phase"] in {"review", "finish"} and len(ids) != len(required):
@@ -118,6 +119,8 @@ def _receipts(record, data, spec, current):
                 or item.get("status") not in {"passed", "failed"} or type(item.get("exit_code")) is not int
                 or item.get("source_changed_during_check") is not False
                 or item.get("fingerprint") != current["fingerprint"] or item.get("source_stamp") != data["source"]
+                or not matches(item.get("sandbox"), tools[tool].get("sandbox"), current)
+                or ("sandbox" in tools[tool] and item.get("tool_sha256") != fingerprint(tools[tool]))
                 or is_link(folder.parent) or is_link(folder) or is_link(path) or not path.is_file()
                 or clean(json.loads(read_text(path))) != item):
             raise UserError(f"Check {tool} has an incomplete, changed or stale receipt. Inspect {ident}.")
@@ -188,7 +191,7 @@ def validate_attempt(root, cfg, record, journal, report):
         raise UserError("The checkout changed or could not be fully observed since the last safe boundary.")
     if current["protected"] != record["before"]["protected"] or state.get("integrity_failure"):
         raise UserError("Protected files or scope integrity changed during this run.")
-    _receipts(record, data, spec, current)
+    _receipts(record, data, spec, current, agents["tools"])
     remaining = {"seconds": round(journal.remaining(), 2)}
     for name in ("agent_calls", "tool_calls", "iterations", "reported_cost_usd"):
         limit = spec["max_" + name]

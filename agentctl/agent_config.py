@@ -4,10 +4,12 @@ from __future__ import annotations
 import copy
 import fnmatch
 import json
-from pathlib import Path
+import ntpath
+from pathlib import Path, PureWindowsPath
 import re
 
 from .common import UserError, digest, is_link, read_text, state_dir, write_json
+from .project import SKIP_DIRS, SKIP_FILES, secret_path
 from .skills import validate_names
 from .tool_broker import delegates_to_local
 
@@ -126,6 +128,50 @@ def valid_name(value):
     return isinstance(value, str) and bool(NAME.fullmatch(value))
 
 
+def _sandbox_path(path):
+    """Reject ambiguous and private manifest entries on every platform, before reading files."""
+    if (not isinstance(path, str) or not path.isprintable() or len(path) > 400
+            or re.search(r'[\\:*?"<>|\[\]{}]', path) or secret_path(path)):
+        return False
+    parts = path.split("/")
+    for part in parts:
+        if (not part or part.startswith(".") or part.endswith((" ", ".")) or part.lower() in SKIP_DIRS
+                or len(part.encode("utf-8")) > 255):
+            return False
+        reserved = ntpath.isreserved(part) if hasattr(ntpath, "isreserved") else PureWindowsPath(part).is_reserved()
+        if reserved:
+            return False
+    return parts[-1] not in SKIP_FILES
+
+
+def validate_sandbox(name, spec):
+    """Only a fixed controller command can request a disposable workspace."""
+    policy = spec["sandbox"]
+    if not isinstance(policy, dict) or set(policy) != {"backend", "image", "files"} or policy["backend"] != "docker":
+        raise UserError(f"Tool {name} sandbox needs exactly backend=docker, image and files.")
+    if not isinstance(policy["image"], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", policy["image"]):
+        raise UserError(f"Tool {name} sandbox needs a full local Docker image ID (sha256: and 64 lowercase hex digits).")
+    files = policy["files"]
+    if not isinstance(files, list) or not 1 <= len(files) <= 256:
+        raise UserError(f"Tool {name} sandbox needs 1–256 explicit project files.")
+    seen = set()
+    for path in files:
+        if not _sandbox_path(path) or path.casefold() in seen:
+            raise UserError(f"Tool {name} sandbox needs distinct, non-private project paths with forward slashes.")
+        seen.add(path.casefold())
+    if any(parent.as_posix().casefold() in seen for path in files for parent in Path(path).parents):
+        raise UserError(f"Tool {name} sandbox cannot use one path as both a file and a folder.")
+    if spec.get("cwd", ".") != "." or spec.get("context", {}) != {}:
+        raise UserError(f"Tool {name} sandbox requires cwd='.' and an empty context.")
+    schema = spec.get("input_schema")
+    if schema is not None and {"properties": {}, "required": [], **schema} != {
+            "type": "object", "additionalProperties": False, "properties": {}, "required": []}:
+        raise UserError(f"Tool {name} sandbox accepts no agent inputs. Omit input_schema.")
+    if spec.get("allow_option_like_inputs") or any(re.search(r"\{(?:project_root\}|output_dir\}|input\.)", arg)
+                                                  for arg in spec["argv"]):
+        raise UserError(f"Tool {name} sandbox needs fixed argv without Glass placeholders or dynamic inputs.")
+
+
 def validate_config(supplied):
     if not isinstance(supplied, dict) or supplied.get("version") != 1:
         raise UserError("Agent configuration needs version=1.")
@@ -178,6 +224,8 @@ def validate_config(supplied):
         validate_schema(spec["input_schema"])
         if not isinstance(spec.setdefault("allow_option_like_inputs", False), bool):
             raise UserError(f"Tool {name} allow_option_like_inputs must be true or false.")
+        if "sandbox" in spec:
+            validate_sandbox(name, spec)
         if "output_schema" in spec:
             if spec["format"] != "json":
                 raise UserError(f"Tool {name} output_schema requires format=json.")
@@ -214,6 +262,8 @@ def validate_config(supplied):
             raise UserError(f"Agent {name} peers must name other configured agents.")
         if any(tool not in tools for tool in agent["project_tools"]):
             raise UserError(f"Agent {name} references an unknown project tool.")
+        if any("sandbox" in tools[tool] for tool in agent["project_tools"]):
+            raise UserError(f"Agent {name} cannot call sandbox tools. Use them as controller required_checks.")
         if any(server not in servers for server in agent["mcp_servers"]):
             raise UserError(f"Agent {name} references an unknown MCP server.")
         if any(not any(tool.startswith("mcp__" + server + "__") for server in agent["mcp_servers"]) for tool in agent["mcp_tools"]):

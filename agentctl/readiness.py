@@ -42,7 +42,7 @@ def _definitions(record):
             or workflow["reviewer"] != record["review_policy"]["reviewer"]):
         raise UserError("The review policy changed.")
     require_trust(root, config)
-    return {name: signature(config["tools"][name]) for name in workflow["required_checks"]}
+    return {name: config["tools"][name] for name in workflow["required_checks"]}
 
 
 def _receipt_matches(record, receipt):
@@ -60,7 +60,7 @@ def _receipt_matches(record, receipt):
                 and saved.get("status") == "passed" and saved.get("folder") == str(folder)
                 and all(saved.get(k) == receipt.get(k) for k in (
                     "call_id", "tool", "tool_sha256", "argv", "exit_code", "source_changed_during_check",
-                    "fingerprint", "source_stamp", "tests_passed")))
+                    "fingerprint", "source_stamp", "tests_passed", "sandbox")))
     except (OSError, UserError, ValueError):
         return False
 
@@ -81,12 +81,16 @@ def _required_checks(tools, ids, receipts, fingerprint, *, record, definitions, 
             check = None
         status = _check_status(check, fingerprint)
         if status == "passed" and stamp is not None:
-            if (check.get("source_stamp") != stamp or not definitions
-                    or check.get("tool_sha256") != definitions.get(tool)):
+            from .sandbox import matches
+            definition = (definitions or {}).get(tool)
+            if (check.get("source_stamp") != stamp or not definition
+                    or check.get("tool_sha256") != signature(definition)
+                    or not matches(check.get("sandbox"), definition.get("sandbox"), record.get("after"))):
                 status = "stale"
             elif not _receipt_matches(record, check):
                 status = "missing"
         yield {"tool": tool, "call_id": ident, "status": status,
+               **({"sandbox": check["sandbox"]} if check and check.get("sandbox") else {}),
                "tests_passed": check.get("tests_passed") if check else None}
 
 
@@ -165,7 +169,7 @@ def assess(record, current):
             definitions = _definitions(record)
         except (UserError, OSError, ValueError, TypeError, KeyError):
             reasons.append("The check definitions, review policy or command approval changed or cannot be confirmed.")
-    if structured:
+    if structured or any("sandbox" in spec for spec in (definitions or {}).values()):
         try:
             stamp = source_stamp(current)
             reviewed = source_stamp(after)
@@ -213,7 +217,7 @@ def assess(record, current):
         "requirements": _redact_brief(brief), "criteria": rows,
         "status": record.get("status"), "outcome": record.get("loop_outcome"),
         "review": {key: review.get(key) for key in ("reviewer", "decision", "iteration")},
-        "checks": [{k: c[k] for k in ("tool", "call_id", "status")} for c in checks],
+        "checks": [{k: c[k] for k in ("tool", "call_id", "status", "sandbox") if k in c} for c in checks],
         "source_fingerprint": fingerprint,
     }
 
@@ -227,7 +231,9 @@ def format_report(report):
     review = report["review"]
     if review["reviewer"]:
         lines.append(f"Review {review['iteration']} by {review['reviewer']}: {review['decision']}")
-    lines.extend(f"- {c['tool']}: {c['status']} ({c['call_id'] or 'no receipt'})" for c in report["checks"])
+    for check in report["checks"]:
+        target = " · Docker " + check["sandbox"]["image"] if check.get("sandbox") else ""
+        lines.append(f"- {check['tool']}: {check['status']} ({check['call_id'] or 'no receipt'})" + target)
     lines.extend(f"- {reason}" for reason in report["reasons"])
     lines.append("Review the diff and acceptance condition before merging. Checks cover only their tested behavior.")
     return "\n".join(lines)
