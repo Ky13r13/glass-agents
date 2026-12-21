@@ -19,8 +19,8 @@ from .common import CONFIG_TEXT, UserError, digest, is_link, load_config, read_t
 
 SKIP_DIRS = {".git", ".agentctl", ".venv", "venv", "node_modules", "vendor", "dist", "build", "target", "__pycache__", ".pytest_cache", ".mypy_cache", ".next", ".cache"}
 SKIP_FILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "uv.lock", "poetry.lock", "Cargo.lock", "composer.lock"}
-SOURCE_EXT = {".py", ".cpp", ".cc", ".c", ".h", ".hpp", ".rs", ".js", ".jsx", ".ts", ".tsx", ".go", ".java", ".sh", ".md", ".toml", ".yaml", ".yml", ".json", ".ini", ".cfg", ".txt", ".html", ".css", ".sql", ".csv", ".tsv"}
-LANGUAGES = {".py": "Python", ".cpp": "C++", ".hpp": "C++", ".cc": "C++", ".c": "C", ".h": "C/C++", ".rs": "Rust", ".js": "JavaScript", ".jsx": "JavaScript", ".ts": "TypeScript", ".tsx": "TypeScript", ".go": "Go", ".java": "Java"}
+SOURCE_EXT = {".py", ".cpp", ".cc", ".c", ".h", ".hpp", ".rs", ".rt", ".js", ".jsx", ".ts", ".tsx", ".go", ".java", ".sh", ".md", ".toml", ".yaml", ".yml", ".json", ".ini", ".cfg", ".txt", ".html", ".css", ".sql", ".csv", ".tsv"}
+LANGUAGES = {".py": "Python", ".cpp": "C++", ".hpp": "C++", ".cc": "C++", ".c": "C", ".h": "C/C++", ".rs": "Rust", ".rt": "Rattle", ".js": "JavaScript", ".jsx": "JavaScript", ".ts": "TypeScript", ".tsx": "TypeScript", ".go": "Go", ".java": "Java"}
 STOPWORDS = {"the", "and", "for", "with", "this", "that", "from", "into", "add", "implement", "create", "fix", "please", "project", "code", "need", "using", "what", "how", "all"}
 
 

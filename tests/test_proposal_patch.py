@@ -23,6 +23,16 @@ class Replay(unittest.TestCase):
         self.assertEqual(files["code.py"], "one\r\ntwo\r\n")
         self.assertEqual(edits[0]["find"], "one\ntwo")
 
+    def test_full_plan_replay_is_bounded_by_the_writable_files(self):
+        files = {f"zone{i}.py": "v0" for i in range(12)}
+        edits = [edit(name, f"v{i}", f"v{i+1}") for name in files for i in range(12)]
+        self.assertEqual(replay(files, list(files), edits), dict.fromkeys(files, "v12"))
+        extra = edit("zone0.py", "v12", "v13")
+        with self.assertRaisesRegex(UserError, "144"):
+            replay(files, list(files), edits + [extra])
+        with self.assertRaisesRegex(UserError, "12"):
+            replay(files, ["zone0.py"], edits[:12] + [extra])
+
     def test_ambiguous_invalid_or_ineffective_edits(self):
         files = {"code.py": "aaa b c", "other.py": "a"}
         for edits in (None, {}, [], [None], [dict(edit(), shell="extra")], [edit()] * 13,

@@ -1,0 +1,103 @@
+test_recognized (test_flags.Flags.test_recognized) ... 
+  test_recognized (test_flags.Flags.test_recognized) (command=['python3', '-W', 'ignore', '-X', 'dev']) ... FAIL
+  test_recognized (test_flags.Flags.test_recognized) (command=['python3', '-X', 'dev']) ... FAIL
+  test_recognized (test_flags.Flags.test_recognized) (command=['python', '-W', 'error::DeprecationWarning']) ... FAIL
+  test_recognized (test_flags.Flags.test_recognized) (command=['python3.11', '-Wignore']) ... FAIL
+  test_recognized (test_flags.Flags.test_recognized) (command=['python', '-Xdev']) ... FAIL
+  test_recognized (test_flags.Flags.test_recognized) (command=['python', '-B', '-X', 'utf8', '-W', 'default', '-I']) ... FAIL
+  test_recognized (test_flags.Flags.test_recognized) (command=['python3', '-Wignore', '-W', 'default', '-Xdev']) ... FAIL
+  test_recognized (test_flags.Flags.test_recognized) (command=['C:\\Python\\python.exe', '-X', 'utf8=1']) ... FAIL
+  test_recognized (test_flags.Flags.test_recognized) (command=['py', '-3.11', '-Wdefault']) ... FAIL
+test_recognized (test_flags.Flags.test_recognized) ... FAIL
+test_rejected (test_flags.Flags.test_rejected) ... ok
+test_actual_unittest_output_subtracts_skips_and_expected_failures (test_test_counts.TestCounts.test_actual_unittest_output_subtracts_skips_and_expected_failures) ... ok
+test_json_contract_requires_an_unambiguous_nonnegative_integer (test_test_counts.TestCounts.test_json_contract_requires_an_unambiguous_nonnegative_integer) ... ok
+test_pytest_normal_quiet_and_executable_names (test_test_counts.TestCounts.test_pytest_normal_quiet_and_executable_names) ... ok
+test_reject_partial_duplicate_mixed_and_failed_summaries (test_test_counts.TestCounts.test_reject_partial_duplicate_mixed_and_failed_summaries) ... ok
+test_reject_unknown_runners_collect_only_and_command_payloads (test_test_counts.TestCounts.test_reject_unknown_runners_collect_only_and_command_payloads) ... ok
+test_unittest_empty_and_skipped_only (test_test_counts.TestCounts.test_unittest_empty_and_skipped_only) ... ok
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['python3', '-W', 'ignore', '-X', 'dev'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['python3', '-X', 'dev'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['python', '-W', 'error::DeprecationWarning'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['python3.11', '-Wignore'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['python', '-Xdev'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['python', '-B', '-X', 'utf8', '-W', 'default', '-I'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['python3', '-Wignore', '-W', 'default', '-Xdev'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['C:\\Python\\python.exe', '-X', 'utf8=1'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized) (command=['py', '-3.11', '-Wdefault'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 21, in test_recognized
+    self.assertEqual(passed_tests(command + ["-m", "unittest"], "",
+AssertionError: None != 6
+
+======================================================================
+FAIL: test_recognized (test_flags.Flags.test_recognized)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/test_flags.py", line 23, in test_recognized
+    self.assertEqual(passed_tests(["python", "-X", "dev", "-m", "pytest"], "2 passed in 0.05s", ""), 2)
+AssertionError: None != 2
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.004s
+
+FAILED (failures=10)

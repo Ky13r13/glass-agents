@@ -250,6 +250,23 @@ class Workspace(BaseWorkspace):
         (self.root / "result.py").write_text("answer = 0\n")
         self.assertIn("stale", verification_state(rec, snapshot(self.root, self.cfg)))
 
+    def test_rattle_check_covers_only_changed_rattle_sources(self):
+        rec = execute_run(self.root, self.cfg, prepare_run(self.root, self.cfg, "SIM_WRITE"), quiet=True)
+        with self.assertRaisesRegex(UserError, "nothing to check"):
+            verify(self.root, self.cfg, rec["id"], [], rattle=True)
+        (self.root / "lib.rt").write_text("pub fn one() -> u32 { 1 }\n")
+        (self.root / "shim.c").write_text("int two(void) { return 2; }\n")
+        (self.root / "BUILD.bazel").write_text("# rattle_library(...)\n")
+        with self.assertRaisesRegex(UserError, "skips proof"):
+            verify(self.root, self.cfg, rec["id"], ["rattle", "build", "--unproved"], rattle=True)
+        proof = verify(self.root, self.cfg, rec["id"], [sys.executable, "-c", "pass"], rattle=True)
+        self.assertEqual((proof["verifier"], proof["rattle_checked"]), ("rattle", ["lib.rt"]))
+        self.assertEqual(proof["not_covered_by_rattle"], ["BUILD.bazel", "result.py", "shim.c"])
+        self.assertEqual(proof["proof_scope_changed"], ["BUILD.bazel"])
+        state = verification_state(Store(self.root).get(rec["id"]), snapshot(self.root, self.cfg))
+        self.assertIn("1 .rt file(s) against their own contracts; 3 changed file(s) are not covered", state)
+        self.assertIn("review them", state)
+
     def test_failing_check_is_not_reported_as_passed(self):
         rec = prepare_run(self.root, self.cfg, "Read CSV")
         proof = verify(self.root, self.cfg, rec["id"], [sys.executable, "-c", "raise SystemExit(4)"])

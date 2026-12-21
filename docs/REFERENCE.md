@@ -46,6 +46,7 @@ Global directory option: `agentctl -C /path/to/project COMMAND`. The directory f
 | `checkpoint --note TEXT --next TEXT` | Save current source state and next action. |
 | `resume [FOLLOWUP]` | Build a fresh continuation from the saved handoff. |
 | `verify ID -- COMMAND ARG...` | Run a command directly on the host and save its evidence. |
+| `verify --rattle ID [-- COMMAND ARG...]` | Check `.rt` files changed since the run started with Rattle (default `bazel build //...`). Other files are listed as not covered. Commands that skip proofs are refused. See [Rattle checks](RATTLE.md). |
 | `workflow list` | List built-in workflows. |
 | `workflow export NAME [--backend BACKEND] [--model NAME] [--write-scope PATH]` | Print editable agent configuration as JSON. |
 | `workflow run NAME --goal GOAL [--include PATH] [--write-scope PATH] [--dry-run]` | Run the template or preview its configuration as JSON. |
@@ -66,7 +67,7 @@ Feedback reviewers and swarm critics assess maintainability alongside correctnes
 
 Start in a fresh Glass checkout with the managed dependencies installed. The example uses three files already in this repository and the starter team's Claude SDK roles. You need a local Linux Docker engine with cgroup v2 and a trusted Python 3 image with no declared volumes.
 
-1. [Inspect the local image](https://docs.docker.com/reference/cli/docker/image/inspect/) you intend to use. This example assumes `python:3.11-slim` is already present. On macOS with a per-user Docker Desktop socket, replace `unix:///var/run/docker.sock` with `"unix://$HOME/.docker/run/docker.sock"` in these examples. On native Windows replace `unix:///var/run/docker.sock` with `npipe:////./pipe/docker_engine`.
+1. [Inspect the local image](https://docs.docker.com/reference/cli/docker/image/inspect/) you intend to use. This example assumes `python:3.11-slim` is already present. On Linux with rootless Docker and no system socket, replace `unix:///var/run/docker.sock` with `"unix:///run/user/$(id -u)/docker.sock"`. On macOS with a per-user Docker Desktop socket, replace `unix:///var/run/docker.sock` with `"unix://$HOME/.docker/run/docker.sock"` in these examples. On native Windows replace `unix:///var/run/docker.sock` with `npipe:////./pipe/docker_engine`.
 
    ~~~sh
    docker --host unix:///var/run/docker.sock image inspect --format '{{.ID}}' python:3.11-slim
@@ -178,7 +179,7 @@ Use a trusted Ollama server on loopback with an installed local model. Ollama ru
 **Scope and limits**
 
 - Run from the Git root. Select a feedback or single workflow with at least one required check. Every required check must use Docker. The defaults are `.agentctl/agents.json` and workflow `default`.
-- Repeat `--write` for 1–12 existing UTF-8 files within both the worker's scope and the first check's file list. Glass allows up to 12 exact replacements, 64 KiB per fragment, 256 KiB per writable file and 2 MiB per patch. The prompt must fit the local context budget.
+- Repeat `--write` for 1–12 existing UTF-8 files within both the worker's scope and the first check's file list. Glass allows up to 12 exact replacements per writer step, 64 KiB per fragment, 256 KiB per writable file and 2 MiB per patch. The prompt must fit the local context budget.
 - `--criteria FILE` is optional. Each criterion must name a required check. Here `require_tests` requires a reported passing test. Review the change itself because one passing example covers only one input.
 
 Glass uses the first check's image and files for the disposable writer, independently replays the edits and compares the bytes. Each check runs in a fresh container with its own selected files and matching edits. Containers have no network or checkout mount. There is no fallback to host execution. Ordinary `agents run`, `agents ask` and `agentctl verify` keep their existing behavior.
@@ -234,7 +235,7 @@ agentctl agents propose "Make increment add one" --model "$model" --write src/va
 | `write` and `read` | A writer can edit a subset of `--write` within the workflow scope. Each file has at most one writer. Model input defaults to the first check's manifest. Narrow `read` to select source files, including all of that step's writable files. Project guidance and instructions still apply. Docker checks always receive their approved manifests. |
 | `attempts` | Total attempts including the first. Writers default to two, with a maximum of three. Omit `write` to run a controller check once without a model. |
 
-Use 1–12 steps in a regular UTF-8 JSON file up to 64 KiB. At least one step must write. The entire patch shares the 12-edit limit and one deadline. Glass checks the maximum planned model calls, check calls including combined verification, and per-step attempts against configured workflow limits before dispatch.
+Use 1–12 steps in a regular UTF-8 JSON file up to 64 KiB. At least one step must write. Each writer step can propose up to 12 edits. A plan with 12 writer steps can combine up to 144 edits across 12 distinct files, subject to the patch size and workflow budgets. All steps share one deadline. Glass checks the maximum planned model calls, check calls including combined verification, and per-step attempts against configured workflow limits before dispatch.
 
 **How retries work.** A failed criterion sends the writer a bounded summary of its previous edits, command exit codes and test counts. It retries from the step's original inputs. A repeated failed candidate stops before another container starts. Invalid edits, permission changes or infrastructure failures stop the affected work. The controller preserves passed steps within the run and holds their blocked dependents. Only independent read-only checks overlap, at most two at once.
 

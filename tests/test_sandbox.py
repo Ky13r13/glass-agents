@@ -25,6 +25,24 @@ BRIEF = {"deliverable": "CSV", "boundary": "src", "criteria": [
     {"id": "AC", "text": "Quote fields.", "check": "quote", "require_tests": True}]}
 
 
+class LocalEngine(unittest.TestCase):
+    def test_linux_rootless_socket_is_local_owned_and_secondary(self):
+        with patch.object(sandbox.sys, "platform", "linux"), patch.object(os, "getuid", return_value=42, create=True), \
+                patch.object(sandbox, "Path") as path:
+            socket = path.return_value
+            socket.exists.return_value = True
+            self.assertEqual(sandbox._local_engine(), "unix:///var/run/docker.sock")
+            socket.exists.return_value = False
+            socket.is_socket.return_value = True
+            socket.is_symlink.return_value = False
+            socket.stat.return_value.st_uid = 42
+            socket.__str__.return_value = "/run/user/42/docker.sock"
+            self.assertEqual(sandbox._local_engine(), "unix:///run/user/42/docker.sock")
+            path.assert_called_with("/run/user/42/docker.sock")
+            socket.stat.return_value.st_uid = 99
+            self.assertEqual(sandbox._local_engine(), "unix:///var/run/docker.sock")
+
+
 @unittest.skipUnless(importlib.util.find_spec("jsonschema"), "Managed tools need jsonschema")
 class DisposableChecks(BaseWorkspace):
     def setUp(self):

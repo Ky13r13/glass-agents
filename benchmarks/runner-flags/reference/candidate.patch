@@ -1,0 +1,19 @@
+--- a/agentctl/test_counts.py	
++++ b/agentctl/test_counts.py	
+@@ -16,8 +16,14 @@
+     args = argv[1:]
+     if name == "py" and args and re.fullmatch(r"-3(?:\.[0-9]+)?", args[0]):
+         args = args[1:]
+-    while args and args[0] in {"-I", "-B", "-E", "-s", "-S", "-u", "-O", "-OO", "-P"}:
+-        args = args[1:]
++    while args:
++        flag = args[0]
++        if flag in {"-W", "-X"}:
++            args = args[2:]
++        elif flag.startswith(("-W", "-X")) or flag in {"-I", "-B", "-E", "-s", "-S", "-u", "-O", "-OO", "-P"}:
++            args = args[1:]
++        else:
++            break
+     if len(args) >= 2 and args[0] == "-m" and args[1] in {"pytest", "unittest"}:
+         return args[1]
+     return None

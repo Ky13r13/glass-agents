@@ -71,6 +71,8 @@ def parser():
     cp.add_argument("--note", default="")
     cp.add_argument("--next", dest="next_action", default="")
     v = sub.add_parser("verify", help="Run an explicit verification command and record its exit status.")
+    v.add_argument("--rattle", action="store_true",
+                   help="Check changed .rt files with Rattle's proof checker (default command: bazel build //...).")
     v.add_argument("id")
     v.add_argument("argv", nargs=argparse.REMAINDER)
     wf = sub.add_parser("workflow", help="List, export or run a reusable workflow agent team.")
@@ -337,8 +339,11 @@ def dispatch(args):
             print(checkpoint(root, cfg, store.get(args.run_id) if args.run_id else None, args.note, args.next_action))
             return 0
         if cmd == "verify":
-            argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
-            result = verify(root, cfg, args.id, argv)
+            argv = args.argv
+            if argv[:1] == ["--rattle"]:  # `verify ID --rattle` lands in the remainder
+                args.rattle, argv = True, argv[1:]
+            argv = argv[1:] if argv[:1] == ["--"] else argv
+            result = verify(root, cfg, args.id, argv, rattle=args.rattle)
             print_json(result)
             return result["exit_code"] if result["exit_code"] in range(1, 126) else 0 if result["exit_code"] == 0 else 1
     return 0

@@ -11,11 +11,11 @@ import tempfile
 
 from .agent_config import _sandbox_path
 from .common import UserError, safe_git
+from .edit_limits import MAX_WRITABLE_FILES, validate_edit_count
 from .processes import managed_process
 from .project import redact
 
 
-MAX_EDITS = 12
 MAX_FRAGMENT = 64 * 1024
 MAX_FILE = 256 * 1024
 MAX_PATCH = 2 * 1024 * 1024
@@ -34,8 +34,8 @@ def _text(value, limit):
 
 def validate_writable(files, writable):
     """Preflight the exact files selected by the operator before requesting edits."""
-    if not isinstance(files, dict) or not isinstance(writable, list) or not 1 <= len(writable) <= MAX_EDITS:
-        raise UserError(f"Select 1–{MAX_EDITS} existing files to edit.")
+    if not isinstance(files, dict) or not isinstance(writable, list) or not 1 <= len(writable) <= MAX_WRITABLE_FILES:
+        raise UserError(f"Select 1–{MAX_WRITABLE_FILES} existing files to edit.")
     seen = set()
     for name in writable:
         if (not _sandbox_path(name) or name not in files or name.casefold() in seen
@@ -51,8 +51,7 @@ def validate_writable(files, writable):
 def replay(files, writable, edits):
     """Evaluate ordered, exact substitutions on the approved text, without filesystem writes."""
     validate_writable(files, writable)
-    if not isinstance(edits, list) or not 1 <= len(edits) <= MAX_EDITS:
-        raise UserError(f"An isolated writer must return 1–{MAX_EDITS} edits.")
+    validate_edit_count(edits, writable)
     result = {}
     for edit in edits:
         if not isinstance(edit, dict) or set(edit) != {"path", "find", "replace"}:

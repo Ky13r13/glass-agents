@@ -71,6 +71,8 @@ agentctl status RUN_ID
 
 # Use the command appropriate to your project, for example:
 agentctl verify RUN_ID -- python3 -m unittest discover -s tests
+# Proof-check changed Rattle (.rt) sources; see RATTLE.md:
+agentctl verify --rattle RUN_ID
 ```
 
 Replace `RUN_ID` with the printed ID. Scripted runs use `codex exec --json`, stream observed command summaries, store raw events, and record provider-reported token usage. They disable nested Codex subagents to keep this scheduler's concurrency predictable. They use a workspace-write sandbox for coding and a read-only sandbox for inspection. They do not bypass sandboxing or managed policy. Because scripted runs cannot answer approval prompts, commands requiring approval can fail; use interactive mode when you need to participate.

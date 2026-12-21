@@ -8,7 +8,7 @@
 | --- | --- |
 | Install the app | [macOS](MACOS_SETUP.md) · [Windows](WINDOWS_SETUP.md) · [Linux or WSL](CLI_GUIDE.md#install) |
 | Follow a task in the browser | [Dashboard](DASHBOARD.md) · [Read the review graph](QUICKSTART.md#3-read-the-review) |
-| Work in a terminal | [Daily CLI guide](CLI_GUIDE.md) · [Command and flag reference](REFERENCE.md) |
+| Work in a terminal | [Daily CLI guide](CLI_GUIDE.md) · [Command and flag reference](REFERENCE.md) · [Rattle proof checks](RATTLE.md) |
 | Continue after an interruption | [Recovery preview](REFERENCE.md#recover-an-interrupted-feedback-run) · [Start a new run with prior context](REFERENCE.md#continuing-a-task) |
 | Understand access and local data | [Safety, storage and uninstall](SAFETY_AND_STORAGE.md) · [Sandbox boundaries](SANDBOX_AND_MEMORY.md) |
 

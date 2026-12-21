@@ -13,6 +13,7 @@ import time
 import uuid
 
 from .common import UserError, digest, read_text
+from .edit_limits import validate_edit_count
 from .project import allowed, ignore_patterns, redact
 from .recovery import fingerprint
 
@@ -22,6 +23,12 @@ MAX_WRITABLE_BYTES = 256 * 1024
 
 
 def _local_engine():
+    if sys.platform == "linux" and not Path("/var/run/docker.sock").exists():
+        # Use only the conventional rootless socket for this UID. Do not
+        # accept a project-provided DOCKER_HOST or runtime directory.
+        socket = Path(f"/run/user/{os.getuid()}/docker.sock")
+        if socket.is_socket() and not socket.is_symlink() and socket.stat().st_uid == os.getuid():
+            return "unix://" + str(socket)
     if sys.platform == "darwin":
         # Docker Desktop's system-wide socket link is optional on macOS.
         socket = Path.home() / ".docker/run/docker.sock"
@@ -330,8 +337,7 @@ def run_writer(root, operation, spec, observed, folder, timeout, stop, receipt, 
             or any(not isinstance(name, str) or name not in spec["sandbox"]["files"] for name in writable)
             or len(set(writable)) != len(writable)):
         raise UserError("Writable files must be distinct approved sandbox inputs.")
-    if not isinstance(edits, list) or not 1 <= len(edits) <= 12:
-        raise UserError("Docker writer needs 1–12 edits.")
+    validate_edit_count(edits, writable)
     edited = set()
     for edit in edits:
         if (not isinstance(edit, dict) or set(edit) != {"path", "find", "replace"}

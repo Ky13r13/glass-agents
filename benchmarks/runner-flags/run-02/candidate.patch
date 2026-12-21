@@ -1,0 +1,17 @@
+--- a/agentctl/test_counts.py	
++++ b/agentctl/test_counts.py	
+@@ -86,3 +86,14 @@
+                 return None
+             return _pytest_count(summary[1])
+     return None
++    if runner == "unittest":
++        summary = _UNIT.search(stderr)
++        if summary:
++            return _unittest_count(int(summary[1]), stderr[summary.end():].strip())
++    else:
++        summary = _PYTEST.search(stdout)
++        if summary and summary.end() == len(stdout):
++            if summary[0].startswith("=") != summary[0].endswith("="):
++                return None
++            return _pytest_count(summary[1])
++    return None

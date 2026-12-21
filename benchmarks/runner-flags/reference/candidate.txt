@@ -1,0 +1,13 @@
+test_recognized (test_flags.Flags.test_recognized) ... ok
+test_rejected (test_flags.Flags.test_rejected) ... ok
+test_actual_unittest_output_subtracts_skips_and_expected_failures (test_test_counts.TestCounts.test_actual_unittest_output_subtracts_skips_and_expected_failures) ... ok
+test_json_contract_requires_an_unambiguous_nonnegative_integer (test_test_counts.TestCounts.test_json_contract_requires_an_unambiguous_nonnegative_integer) ... ok
+test_pytest_normal_quiet_and_executable_names (test_test_counts.TestCounts.test_pytest_normal_quiet_and_executable_names) ... ok
+test_reject_partial_duplicate_mixed_and_failed_summaries (test_test_counts.TestCounts.test_reject_partial_duplicate_mixed_and_failed_summaries) ... ok
+test_reject_unknown_runners_collect_only_and_command_payloads (test_test_counts.TestCounts.test_reject_unknown_runners_collect_only_and_command_payloads) ... ok
+test_unittest_empty_and_skipped_only (test_test_counts.TestCounts.test_unittest_empty_and_skipped_only) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.003s
+
+OK

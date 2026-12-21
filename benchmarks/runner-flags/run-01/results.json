@@ -1,0 +1,47 @@
+{
+  "started": "2026-12-21T01:01:40+00:00",
+  "revision": "f0843b8a81eaa14501210c36239cfb0e7308a631",
+  "model": "qwen2.5-coder:7b",
+  "inputs": {
+    "files": {
+      "agentctl/test_counts.py": "0be00caa19ba4571845bc99849c64392ca17b0db6cfa0434f00143e139061544",
+      "tests/test_test_counts.py": "1100b3882997c6fae7c7852b3c96f7a9745beb7b34d711bb1e5f090f24f71493",
+      "tests/test_flags.py": "adc4c9ebac63d5186bcca44c87e376e075b9a434bb73af14149a1dc8dd70df77"
+    }
+  },
+  "tool": {
+    "argv": [
+      "python3",
+      "-B",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-v"
+    ],
+    "sandbox": {
+      "backend": "docker",
+      "image": "sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf",
+      "files": [
+        "agentctl/test_counts.py",
+        "tests/test_test_counts.py",
+        "tests/test_flags.py"
+      ]
+    }
+  },
+  "baseline": {
+    "backend": "docker",
+    "image": "sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf",
+    "completed": true,
+    "manifest_sha256": "e2be68a32ae23b3745f10942324406d770492da2f49f698d2bdbcaf26fc4bfae",
+    "execution": "e70277ccacb74c9fa3d164b4eef7d6ef",
+    "file_count": 3,
+    "exit_code": 1
+  },
+  "passed": false,
+  "stage": "generation",
+  "error": "Ollama stopped early. Request a smaller edit or raise local_num_predict.",
+  "local_num_predict": 1536,
+  "local_num_ctx": 8192
+}

@@ -1,0 +1,74 @@
+{
+  "started": "2026-12-21T01:04:54+00:00",
+  "revision": "f0843b8a81eaa14501210c36239cfb0e7308a631",
+  "model": null,
+  "inputs": {
+    "files": {
+      "agentctl/test_counts.py": "0be00caa19ba4571845bc99849c64392ca17b0db6cfa0434f00143e139061544",
+      "tests/test_test_counts.py": "1100b3882997c6fae7c7852b3c96f7a9745beb7b34d711bb1e5f090f24f71493",
+      "tests/test_flags.py": "adc4c9ebac63d5186bcca44c87e376e075b9a434bb73af14149a1dc8dd70df77"
+    }
+  },
+  "tool": {
+    "argv": [
+      "python3",
+      "-B",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-v"
+    ],
+    "sandbox": {
+      "backend": "docker",
+      "image": "sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf",
+      "files": [
+        "agentctl/test_counts.py",
+        "tests/test_test_counts.py",
+        "tests/test_flags.py"
+      ]
+    }
+  },
+  "baseline": {
+    "backend": "docker",
+    "image": "sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf",
+    "completed": true,
+    "manifest_sha256": "e2be68a32ae23b3745f10942324406d770492da2f49f698d2bdbcaf26fc4bfae",
+    "execution": "66a56e1379974696a3d5361b7aff66a0",
+    "file_count": 3,
+    "exit_code": 1
+  },
+  "local_num_ctx": 8192,
+  "local_num_predict": 1536,
+  "author": "benchmark evaluator",
+  "usage": null,
+  "model_seconds": null,
+  "edits": [
+    {
+      "path": "agentctl/test_counts.py",
+      "find": "    while args and args[0] in {\"-I\", \"-B\", \"-E\", \"-s\", \"-S\", \"-u\", \"-O\", \"-OO\", \"-P\"}:\n        args = args[1:]",
+      "replace": "    while args:\n        flag = args[0]\n        if flag in {\"-W\", \"-X\"}:\n            args = args[2:]\n        elif flag.startswith((\"-W\", \"-X\")) or flag in {\"-I\", \"-B\", \"-E\", \"-s\", \"-S\", \"-u\", \"-O\", \"-OO\", \"-P\"}:\n            args = args[1:]\n        else:\n            break"
+    }
+  ],
+  "writer": {
+    "kind": "writer",
+    "completed": true,
+    "backend": "docker",
+    "image": "sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf",
+    "manifest_sha256": "e2be68a32ae23b3745f10942324406d770492da2f49f698d2bdbcaf26fc4bfae",
+    "execution": "8b500d11cd8545ba81e429df7eea0deb",
+    "file_count": 3
+  },
+  "candidate": {
+    "backend": "docker",
+    "image": "sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf",
+    "completed": true,
+    "manifest_sha256": "2ff93fff8a7e52e5d726d6a7ce7854b36fa1d744ebc1e0bf6fff02774900bd38",
+    "execution": "6f1968904530493e8010ed6c3655d332",
+    "file_count": 3,
+    "exit_code": 0
+  },
+  "finished": "2026-12-21T01:04:55+00:00",
+  "passed": true
+}

@@ -523,7 +523,15 @@ def verification_state(record, current):
         return "Recorded checks are stale or source changed during verification. Rerun relevant checks."
     if any(c["exit_code"] != 0 or not c.get("contract_passed", True) for c in recent.values()):
         return "One or more recorded checks failed on the current scanned source."
-    return "Recorded checks passed on the current scanned source; acceptance criteria still determine task completion."
+    note = ""
+    rattle = [c for c in recent.values() if c.get("verifier") == "rattle"]
+    if rattle:
+        last = rattle[-1]
+        note = (f" Rattle accepted the proofs for {len(last['rattle_checked'])} .rt file(s) against their own contracts;"
+                f" {len(last['not_covered_by_rattle'])} changed file(s) are not covered by Rattle.")
+        if last.get("proof_scope_changed"):
+            note += " Build files that set proof scope changed: " + ", ".join(last["proof_scope_changed"][:5]) + "; review them."
+    return "Recorded checks passed on the current scanned source; acceptance criteria still determine task completion." + note
 
 
 def checkpoint(root, cfg, record=None, note="", next_action=""):
@@ -538,7 +546,7 @@ def checkpoint(root, cfg, record=None, note="", next_action=""):
              "", "## Changes after this run's last snapshot", json.dumps(changes, ensure_ascii=False),
              "", "## Result reported by the agent (not independently verified)", record.get("answer_excerpt", "No answer recorded.")[:3500],
              "", "## Explicit verification evidence"]
-    lines += [f"- {c['argv']}: exit {c['exit_code']}; log: {c['log']}" for c in record.get("checks", [])[-6:]] or ["- None recorded with agentctl verify."]
+    lines += [f"- {'[rattle] ' if c.get('verifier') == 'rattle' else ''}{c['argv']}: exit {c['exit_code']}; log: {c['log']}" for c in record.get("checks", [])[-6:]] or ["- None recorded with agentctl verify."]
     rows = []
     if record.get("requirements") and record.get("workflow_type") == "feedback":
         from .criteria import report_lines
@@ -555,15 +563,39 @@ def checkpoint(root, cfg, record=None, note="", next_action=""):
     return folder / "HANDOFF.md"
 
 
-def verify(root, cfg, run_id, argv, stop=None):
-    if not argv:
-        raise UserError("Supply a verification command after --.")
+RATTLE_DEFAULT_ARGV = ["bazel", "build", "//..."]
+# Build files decide which modules Rattle proves and which axioms it assumes.
+RATTLE_SCOPE_NAMES = {"BUILD", "BUILD.bazel", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", ".bazelrc"}
+
+
+def rattle_scope(record, current):
+    """Split files changed since the run started into Rattle-checked and not covered."""
+    changes = changed_since(record["before"], current)
+    touched = sorted(set(changes["added"]) | set(changes["changed"]))
+    return {"rattle_checked": [p for p in touched if p.endswith(".rt")],
+            "not_covered_by_rattle": [p for p in touched if not p.endswith(".rt")],
+            "proof_scope_changed": [p for p in touched if Path(p).name in RATTLE_SCOPE_NAMES or p.endswith(".bzl")]}
+
+
+def verify(root, cfg, run_id, argv, stop=None, rattle=False):
     record = Store(root).get(run_id)
     if record["status"] == "running":
         raise UserError("Wait for the run to finish before verifying.")
+    before = snapshot(root, cfg)
+    scope = {}
+    if rattle:
+        scope = {"verifier": "rattle", **rattle_scope(record, before)}
+        if not scope["rattle_checked"]:
+            raise UserError("No Rattle (.rt) sources changed since this run started, so Rattle has nothing to check. "
+                            "Verify other languages with: agentctl verify ID -- COMMAND")
+        argv = argv or RATTLE_DEFAULT_ARGV
+        # These build modes skip or import proofs, so a pass would claim nothing.
+        if any("--unproved" in a or "checked=take" in a or a == "--output_groups=code" for a in argv):
+            raise UserError("That Rattle command skips proof checking. Remove --unproved, checked=take or --output_groups=code.")
+    if not argv:
+        raise UserError("Supply a verification command after --.")
     folder = Path(record["folder"])
     path = folder / f"check-{new_id()}.log"
-    before = snapshot(root, cfg)
     started = now()
     with open(path, "wb") as log:
         try:
@@ -595,7 +627,7 @@ def verify(root, cfg, run_id, argv, stop=None):
     after = snapshot(root, cfg)
     evidence = {"started": started, "finished": now(), "argv": argv, "exit_code": rc, "log": str(path),
                 "fingerprint": after["fingerprint"], "source_changed_during_check": before["fingerprint"] != after["fingerprint"],
-                "scope": "Only files included by the scanner are fingerprinted; exclusions are documented in the snapshot."}
+                "scope": "Only files included by the scanner are fingerprinted; exclusions are documented in the snapshot.", **scope}
     record.setdefault("checks", []).append(evidence)
     Store(root).save(record)
     checkpoint(root, cfg, record)
